@@ -1,25 +1,23 @@
 # Nested models
 
-The model module needs only `sersir/derive`. The client chooses the adapter
+The model module needs only `sersir`. The client chooses the adapter
 and the concrete text representation. This example retains the JSON input.
 
 ```nim
 import sersir_json
-import sersir/derive
+import sersir
 import std/assertions
 
-serde:
-  type
-    Outcome[T, E] = object
-      case
-      of Pending: discard
-      of Ready: data: T
-      of Failed: reason: E
-    Header[Id: SomeSignedInt] = object of RootObj
-      id: Id
-    Reply[T] = object of Header[int]
-      outcome: Outcome[T, string]
-
+type
+  Outcome[T, E] {.serde.} = object
+    case
+    of Pending: discard
+    of Ready: data: T
+    of Failed: reason: E
+  Header[Id: SomeSignedInt] {.serde.} = object of RootObj
+    id: Id
+  Reply[T] {.serde.} = object of Header[int]
+    outcome: Outcome[T, string]
 let wire = """{"id":7,"outcome":{"Ready":{"data":"hello"}}}"""
 case fromJsonView(wire, Reply[TextView])
 of Ok(r):
@@ -39,6 +37,7 @@ fail, even when the payload permits unknown fields. Empty constructors use
 an empty object. Ordinary `case kind: ...` objects keep the tag in the object;
 the tag can follow its payload. `untagged` infers the branch from keys.
 
-`serde:` accepts `aliases`, `renameAll`, `defaultValue`, directional skip and
-custom field hooks. `deriveSerde` is stricter: no annotations or unknown keys.
+Both `{.serde.}` and `deriveSerde` support field aliases, defaults, directional
+skips and hooks. Marked readers skip unknown fields; explicitly registered
+readers reject them by default. Use `onUnknownKeys` to override the policy.
 See [wire fixtures](../tests/tmodels.nim) and [annotation tests](../tests/tderive.nim).

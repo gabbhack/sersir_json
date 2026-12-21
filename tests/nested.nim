@@ -1,18 +1,17 @@
-## Regression: gabbhack/deser#17. Deliberately declare the outer type first.
-import sersir/derive
+## Deliberately declare the outer type first.
+import sersir
 
-serde:
-  type
-    One* = object
-      two*: Two
-    Two* = object
-      three*: Three
-    Three* = object
-      four*: Four
-    Four* = object
-      five*: Five
-    Five* = object
-      six*: Six
-    Six* = object
-      seven*: Seven
-    Seven* = object
+type
+  One* {.serde.} = object
+    two*: Two
+  Two* {.serde.} = object
+    three*: Three
+  Three* {.serde.} = object
+    four*: Four
+  Four* {.serde.} = object
+    five*: Five
+  Five* {.serde.} = object
+    six*: Six
+  Six* {.serde.} = object
+    seven*: Seven
+  Seven* {.serde.} = object

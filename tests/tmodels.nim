@@ -1,69 +1,67 @@
 import sersir_json
 import std/[assertions, result, opt]
-import sersir/derive
+import sersir
 from sumtypes import Envelope
 
-serde:
-  type
-    Box[D, S] = object
-      left: D
-      right: S
-    Base[A: SomeSignedInt; B] {.renameAll(SnakeCase), skipPrivate.} = object of RootObj
-      baseId*: A
-      names*: seq[B]
-      secret: string
-    Middle[T] = object of Base[int, T]
-      active {.defaultValue: true.}: bool
-    Child[T] = object of Middle[T]
-      value {.aliases("v").}: T
-    Message[T, E] = object
-      id: int
-      case
-      of Stop: discard
-      of Received: msg: T
-      of Failure:
-        code: int
-        reason: E
-      time: int
-    Tree[T] = ref object
-      case
-      of Leaf: item: T
-      of Branch: first, second: Tree[T]
-    Kind = enum idle, busy, done
-    Job[T] = object
-      case kind {.renamed("state").}: Kind
-      of idle: discard
-      of busy, done: payload: T
-    Event = object
-      case kind {.untagged.}: Kind
-      of busy: data: string
-      of done: length: int
-      else: discard
-    Narrow[N: static[int]; T] = object
-      x {.defaultValue: 3.}: T
-    Visible {.inheritable.} = object
-      base: int
-    Identified = object of Visible
-      more: bool
-    User = ref object of RootObj
-      name: string
-    Editor[T] = ref object of User
-      x: T
-    Many = object
-      case a: bool
-      of true: x: int
-      else: y: string
-      case b: bool
-      of false: z: int
-      else: discard
-    Nested = object
-      case outer: bool
-      of true:
-        case inner: bool
-        of true: lo: int
-        else: hi: string
-      else: plain: int
-
+type
+  Box[D, S] {.serde.} = object
+    left: D
+    right: S
+  Base[A: SomeSignedInt; B] {.serde(renameAll(SnakeCase), skipPrivate).} = object of RootObj
+    baseId*: A
+    names*: seq[B]
+    secret: string
+  Middle[T] {.serde.} = object of Base[int, T]
+    active {.defaultValue: true.}: bool
+  Child[T] {.serde.} = object of Middle[T]
+    value {.aliases("v").}: T
+  Message[T, E] {.serde.} = object
+    id: int
+    case
+    of Stop: discard
+    of Received: msg: T
+    of Failure:
+      code: int
+      reason: E
+    time: int
+  Tree[T] {.serde.} = ref object
+    case
+    of Leaf: item: T
+    of Branch: first, second: Tree[T]
+  Kind = enum idle, busy, done
+  Job[T] {.serde.} = object
+    case kind {.renamed("state").}: Kind
+    of idle: discard
+    of busy, done: payload: T
+  Event {.serde.} = object
+    case kind {.untagged.}: Kind
+    of busy: data: string
+    of done: length: int
+    else: discard
+  Narrow[N: static[int]; T] {.serde.} = object
+    x {.defaultValue: 3.}: T
+  Visible {.serde, inheritable.} = object
+    base: int
+  Identified {.serde.} = object of Visible
+    more: bool
+  User {.serde.} = ref object of RootObj
+    name: string
+  Editor[T] {.serde.} = ref object of User
+    x: T
+  Many {.serde.} = object
+    case a: bool
+    of true: x: int
+    else: y: string
+    case b: bool
+    of false: z: int
+    else: discard
+  Nested {.serde.} = object
+    case outer: bool
+    of true:
+      case inner: bool
+      of true: lo: int
+      else: hi: string
+    else: plain: int
 let child = Child[string](baseId: 7, names: @["A"], value: "x", active: true, secret: "hidden")
 let childText = """{"base_id":7,"names":["A"],"active":true,"value":"x"}"""
 assert toJson(child).get("") == childText

@@ -1,4 +1,4 @@
-## JSON format adapter. No streams or NIF plugin in the default import.
+## JSON format adapter. Import sersir_json/io separately for streams.
 from sersir_json/writer import toJson
 from sersir_json/views import fromJson, fromJsonBorrowed, fromJsonView, borrowJsonString,
   TextView, textView, chars, len, sharesInput, `$`

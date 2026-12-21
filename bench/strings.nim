@@ -1,14 +1,12 @@
-import sersir/derive
+import sersir
 import sersir_json
 import measure
 
-serde:
-  type Row[T] = object
-    id {.aliases("legacy_account_number").}: uint64
-    name {.renamed("account_display_name").}: T
-    quantity {.renamed("available_item_count").}: int
-    active {.renamed("is_currently_active").}: bool
-
+type Row[T] {.serde.} = object
+  id {.aliases("legacy_account_number").}: uint64
+  name {.renamed("account_display_name").}: T
+  quantity {.renamed("available_item_count").}: int
+  active {.renamed("is_currently_active").}: bool
 const wire = """{"is_currently_active":true,"available_item_count":3,"account_display_name":"a-long-label-not-an-inline-string","legacy_account_number":7}"""
 proc readOwned(): int =
   case fromJson(wire, Row[string])

@@ -1,5 +1,5 @@
 import std/[assertions, result, tables]
-import sersir/[derive, maps]
+import sersir, sersir/maps
 import sersir_json
 
 assert toJson(high(uint64)).get("") == "18446744073709551615"
@@ -24,10 +24,9 @@ let m = fromJson("""{"a/b":[42,1.25]}""", Table[string, Pair]).get(initTable[str
 assert toJson(m).get("") == """{"a/b":[42,1.25]}"""
 assert fromJson("""{"a/b":1,"a/b":2}""", Table[string, int]).error(default(SerdeError)).path == "/a~1b"
 
-serde:
-  type Keys = object
-    id {.aliases("this-is-a-long-alias-not-an-inline-string", "я", "x/~").}: uint32
-    v {.renamed("a").}: float32
+type Keys {.serde.} = object
+  id {.aliases("this-is-a-long-alias-not-an-inline-string", "я", "x/~").}: uint32
+  v {.renamed("a").}: float32
 let text = """{"a":1.25,"this-is-a-long-alias-not-an-inline-string":9}"""
 assert fromJson(text, Keys).get(default(Keys)).id == 9
 assert fromJsonView(text, Keys).get(default(Keys)).id == 9

@@ -6,7 +6,7 @@ compiler=${NIMONY:-nimony}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 run() { "$compiler" --silentMake --path:"$PWD/src" --path:"${SERSIR:-../sersir}/src" --nimcache:"$tmp/cache" "$@"; }
-for test in tests/tprotocol.nim tests/tderive.nim tests/tmodels.nim tests/tviews.nim tests/tborrow.nim tests/tstandard.nim tests/tstreams.nim tests/tpublic.nim tests/tpublicio.nim; do
+for test in tests/t*.nim; do
   echo "$test"
   run check "$test"
   for backend in c n; do
@@ -110,10 +110,9 @@ discard fromJsonView("\"x\"", Bad)
 NIM
 reject rawField 'deserialize(ssReader, openArray)' <<'NIM'
 import sersir_json
-import sersir/derive
-serde:
-  type Entry = object
-    name: openArray[char]
+import sersir
+type Entry {.serde.} = object
+  name: openArray[char]
 let s = """{"name":"hello"}"""
 discard fromJsonBorrowed(s, Entry)
 NIM

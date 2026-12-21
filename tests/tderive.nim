@@ -1,6 +1,6 @@
 import sersir_json
 import std/[assertions, result, opt]
-import sersir/derive
+import sersir
 
 var unknownKeys {.threadvar.}: seq[string]
 var calls {.threadvar.}: int
@@ -19,28 +19,26 @@ type Offset = object
 proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeShift(v, s)
 proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
 
-serde:
-  type
-    Profile* {.renameAll(SnakeCase), skipPrivate, onUnknownKeys(report).} = object
-      firstName* {.aliases("name", SnakeCase).}: string
-      id* {.renamed("user-id").}: int
-      quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
-      memo* {.skipped.}: string
-      secret: string
-    Flags {.defaultValue(defaultFor).} = object
-      writeOnly {.skipDeserializing.}: int
-      readOnly {.skipSerializing.}: int
-      oldName {.renameSerialize("new"), renameDeserialize("old").}: int
-      note {.defaultValue.}: int
-    Event = object
-      stamp {.deserWith(Offset).}: int
-      delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
-      `type`: string
-    Answer = object
-      case success {.untagged.}: bool
-      of true: value: int
-      of false: error: string
-
+type
+  Profile* {.serde(renameAll(SnakeCase), skipPrivate, onUnknownKeys(report)).} = object
+    firstName* {.aliases("name", SnakeCase).}: string
+    id* {.renamed("user-id").}: int
+    quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
+    memo* {.skipped.}: string
+    secret: string
+  Flags {.serde(defaultValue(defaultFor)).} = object
+    writeOnly {.skipDeserializing.}: int
+    readOnly {.skipSerializing.}: int
+    oldName {.renameSerialize("new"), renameDeserialize("old").}: int
+    note {.defaultValue.}: int
+  Event {.serde.} = object
+    stamp {.deserWith(Offset).}: int
+    delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
+    `type`: string
+  Answer {.serde.} = object
+    case success {.untagged.}: bool
+    of true: value: int
+    of false: error: string
 let u = Profile(firstName: "Ada", id: 2, memo: "hidden", secret: "private")
 let text = toJson(u)
 assert text.get("") == """{"first_name":"Ada","user-id":2}""", "skip"
@@ -80,33 +78,31 @@ assert toJson(deep.get(default(One))).get("") == nestedJson
 proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
 proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
 
-serde:
-  type
-    Redacted {.skipPrivateSerializing.} = object
-      title*: string
-      private: int
-    PublicInput {.skipPrivateDeserializing.} = object
-      title*: string
-      private: int
-    Notes = object
-      note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
-      more: seq[Opt[string]]
-    Flag = object
-      case hasValue {.untagged.}: bool
-      of true: payload: int
-      else: discard
-    Names = object
-      testCamel {.renamed(CamelCase).}: int
-      firstName {.renamed(CobolCase).}: int
-      testKebab {.renamed(KebabCase).}: int
-      testPascal {.renamed(PascalCase).}: int
-      testPath {.renamed(PathCase).}: int
-      testPlain {.renamed(PlainCase).}: int
-      testSnake {.renamed(SnakeCase).}: int
-      testTrain {.renamed(TrainCase).}: int
-      testUpper {.renamed(UpperSnakeCase).}: int
-      literal {.renamed("a\"b/c").}: int
-
+type
+  Redacted {.serde(skipPrivateSerializing).} = object
+    title*: string
+    private: int
+  PublicInput {.serde(skipPrivateDeserializing).} = object
+    title*: string
+    private: int
+  Notes {.serde.} = object
+    note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
+    more: seq[Opt[string]]
+  Flag {.serde.} = object
+    case hasValue {.untagged.}: bool
+    of true: payload: int
+    else: discard
+  Names {.serde.} = object
+    testCamel {.renamed(CamelCase).}: int
+    firstName {.renamed(CobolCase).}: int
+    testKebab {.renamed(KebabCase).}: int
+    testPascal {.renamed(PascalCase).}: int
+    testPath {.renamed(PathCase).}: int
+    testPlain {.renamed(PlainCase).}: int
+    testSnake {.renamed(SnakeCase).}: int
+    testTrain {.renamed(TrainCase).}: int
+    testUpper {.renamed(UpperSnakeCase).}: int
+    literal {.renamed("a\"b/c").}: int
 let priv = """{"title":"A","private":7}"""
 let redacted = fromJson(priv, Redacted).get(default(Redacted))
 assert redacted.private == 7
@@ -125,9 +121,8 @@ assert fromJson(names, Names).isOk
 proc strict(model: static[string]; field: string) {.raises: SerdeFailure.} =
   reject(unknownField, model & ": unknown field " & field)
 proc readGeneric[T; D: Deserializer](d: var D): T {.untyped, raises: SerdeFailure.} = deserialize(d, T)
-serde:
-  type Entry {.onUnknownKeys(strict).} = object
-    number {.deserializeWith(readGeneric).}: int
+type Entry {.serde(onUnknownKeys(strict)).} = object
+  number {.deserializeWith(readGeneric).}: int
 let forward = fromJson("""{"future":[1,{"k":null}],"title":"kept"}""", PublicInput)
 assert forward.get(default(PublicInput)).title == "kept"
 let unexpected = fromJson("""{"new/key":true}""", Entry).error(default(SerdeError))

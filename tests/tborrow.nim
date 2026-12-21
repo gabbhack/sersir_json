@@ -1,24 +1,22 @@
 import sersir_json
 ## The read-only slices point at the caller's storage, including inline strings.
-import sersir/derive
+import sersir
 import std/[assertions, result, opt]
 
 type Color = enum red, blue
 
-serde:
-  type
-    Entry[T] = object
-      name: T
-      id: int
-      tags: seq[Opt[T]]
-    Packet[T] = object
-      payload: T
-      id: int
-    Mixed = object
-      label: TextSpan
-      escaped: string
-      color: Color
-
+type
+  Entry[T] {.serde.} = object
+    name: T
+    id: int
+    tags: seq[Opt[T]]
+  Packet[T] {.serde.} = object
+    payload: T
+    id: int
+  Mixed {.serde.} = object
+    label: TextSpan
+    escaped: string
+    color: Color
 proc checkJson() =
   var text = """{"tags":["hi","",null],"id":9,"name":"hello"}"""
   text.add ' '
@@ -38,7 +36,7 @@ proc checkJson() =
       let detached = toJson(doc.value).error(default(SerdeError))
       assert detached.kind == unsupportedValue and detached.path == "/name"
     of Err(e): assert false, e.message
-  text.add ' '   # the borrow has ended
+  text.add ' ' # the borrow has ended
   let mixed = """{"\u006cabel":"λ","escaped":"a\tb","color":"r\u0065d","ignored":{"a\nb":["\t"]}}"""
   case fromJsonBorrowed(mixed, Mixed)
   of Ok(doc):
@@ -98,7 +96,7 @@ proc checkBytes() =
     let e = fromJson(s, seq[byte]).error(default(SerdeError))
     assert e.kind == outOfRange and e.path == "/1"
 
-# deser#21: a field hook can consume bytes without owning or returning them.
+# A field hook can consume bytes without owning or returning them.
 # Retain only the numeric address for comparison; never dereference it.
 proc textStart(text: openArray[char]): uint {.raises: SerdeFailure.} =
   if text.len == 0: reject(invalidValue, "empty text")
@@ -111,15 +109,13 @@ proc byteStart(bytes: openArray[byte]): uint {.raises: SerdeFailure.} =
 proc textHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readChars(textStart)
 proc byteHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readByteSlice(byteStart)
 
-serde:
-  type
-    TextProbe = object
-      start {.deserializeWith(textHook).}: uint
-      id: int
-    ByteProbe = object
-      start {.deserializeWith(byteHook).}: uint
-      id: int
-
+type
+  TextProbe {.serde.} = object
+    start {.deserializeWith(textHook).}: uint
+    id: int
+  ByteProbe {.serde.} = object
+    start {.deserializeWith(byteHook).}: uint
+    id: int
 proc checkHooks() =
   var text = """{"start":"sample","id":7}"""
   text.add ' '

@@ -1,13 +1,11 @@
 import sersir_json
-import sersir/derive
+import sersir
 import std/[assertions, result, opt]
 
-serde:
-  type Entry[T] = object
-    name: T
-    id: int
-    tags: seq[Opt[T]]
-
+type Entry[T] {.serde.} = object
+  name: T
+  id: int
+  tags: seq[Opt[T]]
 proc check() =
   var input = """{"name":"a long unescaped string", "id":-23,"tags":[null,"", "a\tb"]}"""
   input.add ' '

@@ -6,6 +6,7 @@ proc openSeq*(d: var Reader): int {.raises: SerdeFailure.} =
 proc nextElement*(d: var Reader; index, count: int): bool {.raises: SerdeFailure.} =
   if d.peek() == ']': return false
   if index != 0: d.expect(',')
+  if d.peek() in {'\0', ',', ']', '}', ':'}: reject(invalidSyntax, "expected array item")
   result = true
 proc closeSeq*(d: var Reader) {.raises: SerdeFailure.} = d.expect(']')
 proc openRecord*(d: var Reader) {.raises: SerdeFailure.} = d.expect('{', wrongType)

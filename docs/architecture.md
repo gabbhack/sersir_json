@@ -2,7 +2,7 @@
 
 Sersir defines value codecs, errors, derivation, borrowing and sequence traversal.
 This package defines the JSON wire representation and transport. No JSON imports
-in models. Import `sersir/derive` only at model definition sites.
+in models. Import `sersir` to declare and use models.
 
 - [views](../src/sersir_json/views.nim): one UTF-8 scanner for owned, retained
   and borrowed reads. State is local to the call. A known plain field name

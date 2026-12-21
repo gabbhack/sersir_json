@@ -1,7 +1,7 @@
 # sersir_json
 
 JSON adapter for Sersir on **Nimony 0.6.5**. No DOM. `import sersir_json`
-loads the in-memory API. Streams and the NIF plugin are separate imports.
+loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
 
 ## Build
 
@@ -20,14 +20,12 @@ bench/run.sh
 
 ```nim
 import std/assertions
-import sersir/derive
+import sersir
 import sersir_json
 
-serde:
-  type User[T] {.renameAll(SnakeCase).} = object
-    firstName {.aliases("name", SnakeCase).}: T
-    visits {.defaultValue.}: uint32
-
+type User[T] {.serde(renameAll(SnakeCase)).} = object
+  firstName {.aliases("name", SnakeCase).}: T
+  visits {.defaultValue.}: uint32
 let input = """{"name":"Ada"}"""
 case fromJson(input, User[string])
 of Ok(user):

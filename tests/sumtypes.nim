@@ -1,11 +1,10 @@
 ## Only the outer type is imported by the consumer, not the sum or its labels.
-import sersir/derive
+import sersir
 
-serde:
-  type
-    Action*[T] {.renameAll(SnakeCase).} = object
-      case
-      of NoOp: discard
-      of NamedOne, NamedTwo: value*: T
-    Envelope*[T] = object
-      action*: Action[T]
+type
+  Action*[T] {.serde(renameAll(SnakeCase)).} = object
+    case
+    of NoOp: discard
+    of NamedOne, NamedTwo: value*: T
+  Envelope*[T] {.serde.} = object
+    action*: Action[T]

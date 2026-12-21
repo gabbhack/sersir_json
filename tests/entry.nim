@@ -1,9 +1,8 @@
 import std/opt
-import sersir/derive
+import sersir
 
-serde:
-  type Entry* = object
-    id*: uint32
-    name*: string
-    weight*: float32
-    notes*: Opt[string]
+type Entry* {.serde.} = object
+  id*: uint32
+  name*: string
+  weight*: float32
+  notes*: Opt[string]
