@@ -72,3 +72,10 @@ expectError(fromJson("""{"id":1,"old":2}""", Open), duplicateField, "/old")
 expectError(fromJson("""{"id":1,"flag":42}""", Open), wrongType, "/flag")
 expectError(fromJson("""{"extra":1}""", Strict), unknownField, "/extra")
 assert fromJson("""{"user_id":7,"ignored":[1,2]}""", Strict).get(default(Strict)).userId == 7
+
+from hookmodels import Counter
+proc writeId[S: Serializer](v: int; s: var S) = assert false
+proc readId[D: Deserializer](d: var D): int = 0
+let encoded = toJson(Counter(id: 1)).get("")
+assert encoded == """{"id":2}"""
+assert fromJson(encoded, Counter).get(default(Counter)).id == 1
