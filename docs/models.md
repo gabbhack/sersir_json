@@ -38,6 +38,6 @@ an empty object. Ordinary `case kind: ...` objects keep the tag in the object;
 the tag can follow its payload. `untagged` infers the branch from keys.
 
 Both `{.serde.}` and `deriveSerde` support field aliases, defaults, directional
-skips and hooks. Marked readers skip unknown fields; explicitly registered
-readers reject them by default. Use `onUnknownKeys` to override the policy.
+skips and hooks. Both skip unknown values after validating them. Set
+`denyUnknownFields` to reject extras or `onUnknownKeys` to observe them.
 See [wire fixtures](../tests/tmodels.nim) and [annotation tests](../tests/tderive.nim).
