@@ -143,7 +143,8 @@ proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): 
   var s = writer(Output(stream: output))
   result = encode(s, value)
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): Result[int, SerdeError] {.untyped.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): Result[int,
+    SerdeError] {.untyped.} =
   var s = writer(doc.source, Output(stream: output))
   result = encode(s, doc.value)
 
