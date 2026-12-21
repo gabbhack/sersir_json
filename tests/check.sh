@@ -108,7 +108,7 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Bad]): Bad {.untyped, r
   result = Bad(d.readChars(leak).len)
 discard fromJsonView("\"x\"", Bad)
 NIM
-reject rawField 'deserialize(ssReader, openArray)' <<'NIM'
+reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
 import sersir_json
 import sersir
 type Entry {.serde.} = object
