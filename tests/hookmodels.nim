@@ -5,3 +5,7 @@ proc readId*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserial
 
 type Counter* {.serde.} = object
   id* {.serializeWith(writeId), deserializeWith(readId).}: int
+
+func omit*(token: string): bool = true
+type Item* {.serde.} = object
+  token* {.skipSerializeIf(`omit`).}: string
