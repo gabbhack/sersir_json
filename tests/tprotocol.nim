@@ -56,3 +56,19 @@ expectError(toJson(default(User)), invalidValue, "/id")
 type Internal = object
   secret: int
 assert not compiles(toJson(Internal(secret: 1)))
+
+type
+  Open = object
+    id {.aliases("old").}: int
+    flag {.defaultValue: true.}: bool
+    note: Opt[string]
+  Strict {.serde(denyUnknownFields, renameAll(SnakeCase)).} = object
+    userId: int
+    ignored {.skipDeserializing.}: bool
+deriveSerde(Open)
+let row = fromJson("""{"extra":[{},false],"old":7}""", Open).get(default(Open))
+assert row.id == 7 and row.flag and row.note.isNone
+expectError(fromJson("""{"id":1,"old":2}""", Open), duplicateField, "/old")
+expectError(fromJson("""{"id":1,"flag":42}""", Open), wrongType, "/flag")
+expectError(fromJson("""{"extra":1}""", Strict), unknownField, "/extra")
+assert fromJson("""{"user_id":7,"ignored":[1,2]}""", Strict).get(default(Strict)).userId == 7

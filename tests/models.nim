@@ -3,7 +3,7 @@ import sersir
 
 type
   UserId* = distinct int
-  User* = object
+  User* {.denyUnknownFields.} = object
     id*: UserId
     name*: string
     active*: bool
