@@ -1,18 +1,18 @@
 # sersir_json
 
-JSON adapter for Sersir on **Nimony 0.6.5**. No DOM. `import sersir_json`
+JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.2, protocol 1). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
 
 ## Build
 
 Use two independent checkouts. Point `SERSIR` at the core **root** (default
-`../sersir`). This package only needs its `src` directory. No vendored core,
+`../sersir`). Applications only need the two `src` directories. No vendored core,
 package manager, global compiler flags or network access at build time.
 
 ```sh
 export SERSIR=../sersir NIMONY=../nimony/bin/nimony
 "$NIMONY" c -r --path:src --path:"$SERSIR/src" example.nim
-tests/check.sh
+"$SERSIR/tools/ci.sh" test .
 bench/run.sh
 ```
 

@@ -6,9 +6,14 @@ compiler=${NIMONY:-nimony}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 run() { "$compiler" --silentMake --path:"$PWD/src" --path:"${SERSIR:-../sersir}/src" --nimcache:"$tmp/cache" "$@"; }
+case ${1:-} in
+  --check-only|'') ;;
+  *) echo "usage: $0 [--check-only]" >&2; exit 2 ;;
+esac
 for test in tests/t*.nim; do
   echo "$test"
   run check "$test"
+  if [ "${1:-}" = --check-only ]; then continue; fi
   for backend in c n; do
     run "$backend" -r "$test"
     run "$backend" -d:release -r "$test"
@@ -108,7 +113,7 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Bad]): Bad {.untyped, r
   result = Bad(d.readChars(leak).len)
 discard fromJsonView("\"x\"", Bad)
 NIM
-reject rawField 'deserialize(ssReader, openArray)' <<'NIM'
+reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
 import sersir_json
 import sersir
 type Entry {.serde.} = object

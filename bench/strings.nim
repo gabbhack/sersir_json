@@ -27,5 +27,5 @@ proc write(): int =
 if readOwned() != readBorrowed() or readOwned() != readRetained(): panic "different values"
 measure("owned", 10000, readOwned)
 measure("retained", 10000, readRetained)
-measure("borrowed", 10000, readBorrowed)
+measure("borrowed", 10000, readBorrowed, noAlloc = not defined(sersirJsonOwnedKeys))
 measure("write", 10000, write)
