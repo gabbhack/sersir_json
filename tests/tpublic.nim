@@ -17,3 +17,7 @@ let wire = "\"test\""
 case fromJsonBorrowed(wire, TextSpan)
 of Ok(doc): assert doc[doc.value] == "test"
 of Err(e): assert false, e.message
+
+when declared(JsonWriter) or declared(matchField) or declared(serde) or declared(beginSeq) or
+    declared(readJson) or declared(writePlainText) or declared(Opt) or declared(ssWriteFlag):
+  {.error: "unexpected export from sersir_json".}

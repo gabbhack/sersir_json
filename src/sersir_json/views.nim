@@ -5,7 +5,7 @@ import sersir/keys
 
 type
   TextView* = object
-    text: string        # retained COW source or an owned decoded string
+    text: string # retained COW source or an owned decoded string
     first, count: int
     shared: bool
   ViewReader = object
@@ -255,7 +255,8 @@ proc validateScalar*(input: openArray[char]) {.raises: SerdeFailure.} =
   d.skipScalar()
   d.finishRead()
 
-proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]): Result[T,
+    SerdeError] {.untyped.} =
   ## Read owned values. Do not retain input or accept span requests.
   var d = ViewReader(input: input, retained: false)
   result = decode(d, T)
