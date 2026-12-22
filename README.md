@@ -10,7 +10,7 @@ loads the in-memory API. Import `sersir` for models and `sersir_json/io` for str
 Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
 or catch it and call `diagnostic(failure)` for an owned kind, message and path.
 Use the [pinned core](.github/workflows/ci.yml) and Nimony `e5cbbd77`.
-See the [migration guide](https://github.com/gabbhack/sersir/blob/11cf9b90fe1f201d8577ad4052182cfdc2a2b98a/docs/migration.md).
+See the [migration guide](https://github.com/gabbhack/sersir/blob/cb8c1229db454c6ec5ca0d4a774839ffda312e66/docs/migration.md).
 
 ## Build
 
