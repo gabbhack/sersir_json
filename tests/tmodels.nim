@@ -1,5 +1,6 @@
+import checkcalls
 import sersir_json
-import std/[assertions, result, opt]
+import std/[assertions, opt]
 import sersir
 from sumtypes import Envelope
 
@@ -64,72 +65,70 @@ type
     else: plain: int
 let child = Child[string](baseId: 7, names: @["A"], value: "x", active: true, secret: "hidden")
 let childText = """{"base_id":7,"names":["A"],"active":true,"value":"x"}"""
-assert toJson(child).get("") == childText
-let parsed = fromJson("""{"base_id":7,"names":["A"],"v":"x"}""", Child[string])
-assert parsed.isOk
-assert toJson(parsed.get(default(Child[string]))).get("") == childText
+assert must(toJson(child)) == childText
+let parsed = must(fromJson("""{"base_id":7,"names":["A"],"v":"x"}""", Child[string]))
+assert must(toJson(parsed)) == childText
 let b = Box[int, seq[Opt[string]]](left: 42, right: @[none[string](), some("abc")])
 let boxed = """{"left":42,"right":[null,"abc"]}"""
-assert toJson(b).get("") == boxed
-assert fromJson(boxed, typeof(b)).isOk
+assert must(toJson(b)) == boxed
+discard must(fromJson(boxed, typeof(b)))
 
 let msg = Message[string, bool].Received(id: 1, msg: "ok", time: 3)
 let text = """{"Received":{"id":1,"msg":"ok","time":3}}"""
-assert toJson(msg).get("") == text
-let back = fromJson(text, Message[string, bool])
-assert back.isOk
-assert toJson(back.get(default(Message[string, bool]))).get("") == text
+assert must(toJson(msg)) == text
+let back = must(fromJson(text, Message[string, bool]))
+assert must(toJson(back)) == text
 let tree = """{"Branch":{"first":{"Leaf":{"item":1}},"second":{"Leaf":{"item":2}}}}"""
-case fromJson(tree, Tree[int])
-of Ok(t): assert toJson(t).get("") == tree
-of Err(e): assert false, e.message
-let active = fromJson("""{"payload":42,"state":"busy"}""", Job[int])
-assert active.isOk
-assert toJson(active.get(default(Job[int]))).get("") == """{"state":"busy","payload":42}"""
-assert fromJson("""{"data":"ok"}""", Event).get(default(Event)).kind == busy
-assert fromJson("{}", Event).isOk
+try:
+  let t = fromJson(tree, Tree[int])
+  assert must(toJson(t)) == tree
+except SerdeFailure as failure: panic diagnostic(failure).message
+let active = must(fromJson("""{"payload":42,"state":"busy"}""", Job[int]))
+assert must(toJson(active)) == """{"state":"busy","payload":42}"""
+assert must(fromJson("""{"data":"ok"}""", Event)).kind == busy
+discard must(fromJson("{}", Event))
 
 # Empty payloads, grouped labels, external generic lookup and constructor names.
 type Request = Envelope[string]
 for wire in ["""{"action":{"no_op":{}}}""", """{"action":{"named_two":{"value":"x"}}}"""]:
-  let r = fromJson(wire, Request)
-  assert r.isOk
-  assert toJson(r.get(default(Request))).get("") == wire
-let fallback = fromJson("{}", Narrow[1, int8])
-assert fallback.isOk and fallback.get(default(Narrow[1, int8])).x == 3
+  let r = must(fromJson(wire, Request))
+  assert must(toJson(r)) == wire
+let fallback = must(fromJson("{}", Narrow[1, int8]))
+assert fallback.x == 3
 let both = """{"a":false,"y":"test","b":false,"z":2}"""
-let m = fromJson(both, Many)
-assert m.isOk and toJson(m.get(default(Many))).get("") == both
+let m = must(fromJson(both, Many))
+assert must(toJson(m)) == both
 let nested = """{"outer":true,"inner":true,"lo":9}"""
-let n = fromJson(nested, Nested)
-assert n.isOk and toJson(n.get(default(Nested))).get("") == nested
-assert fromJson("""{"base":1,"more":true}""", Identified).isOk
+let n = must(fromJson(nested, Nested))
+assert must(toJson(n)) == nested
+discard must(fromJson("""{"base":1,"more":true}""", Identified))
 let rs = """{"name":"p","x":3}"""
-case fromJson(rs, Editor[int])
-of Ok(r): assert toJson(r).get("") == rs
-of Err(e): assert false, e.message
-let inactive = fromJson("""{"payload":1,"state":"idle"}""", Job[int]).error(default(SerdeError))
+try:
+  let r = fromJson(rs, Editor[int])
+  assert must(toJson(r)) == rs
+except SerdeFailure as failure: panic diagnostic(failure).message
+let inactive = rejected(fromJson("""{"payload":1,"state":"idle"}""", Job[int]))
 assert inactive.kind == invalidValue and inactive.path == "/payload"
-let unknown = fromJson("""{"state":"other"}""", Job[int]).error(default(SerdeError))
+let unknown = rejected(fromJson("""{"state":"other"}""", Job[int]))
 assert unknown.kind == invalidValue and unknown.path == "/state"
-assert fromJson("""{"data":"ok","length":1}""", Event).error(default(SerdeError)).kind == invalidValue
-assert fromJson("""{"state":"done"}""", Job[int]).error(default(SerdeError)).kind == missingField
-assert fromJson("""{"payload":4}""", Job[int]).error(default(SerdeError)).path == "/state"
-let badTree = fromJson("""{"Branch":{"second":{"Leaf":{"item":1}}}}""", Tree[int]).error(default(SerdeError))
+assert rejected(fromJson("""{"data":"ok","length":1}""", Event)).kind == invalidValue
+assert rejected(fromJson("""{"state":"done"}""", Job[int])).kind == missingField
+assert rejected(fromJson("""{"payload":4}""", Job[int])).path == "/state"
+let badTree = rejected(fromJson("""{"Branch":{"second":{"Leaf":{"item":1}}}}""", Tree[int]))
 assert badTree.kind == missingField and badTree.path == "/Branch/first"
-let badTag = fromJson("""{"No/Such":{}}""", Message[string, bool]).error(default(SerdeError))
+let badTag = rejected(fromJson("""{"No/Such":{}}""", Message[string, bool]))
 assert badTag.kind == invalidValue and badTag.path == "/No~1Such"
-assert fromJson("{}", Message[string, bool]).error(default(SerdeError)).kind == missingField
+assert rejected(fromJson("{}", Message[string, bool])).kind == missingField
 let stop = """{"Stop":{"id":4,"time":1}}"""
-assert toJson(fromJson(stop, Message[string, bool]).get(default(Message[string, bool]))).get("") == stop
-let twice = fromJson("""{"Stop":{"id":0,"time":0},"Stop":{}}""", Message[string, bool]).error(default(SerdeError))
+assert must(toJson(must(fromJson(stop, Message[string, bool])))) == stop
+let twice = rejected(fromJson("""{"Stop":{"id":0,"time":0},"Stop":{}}""", Message[string, bool]))
 assert twice.kind == duplicateField and twice.path == "/Stop"
-let mixed = fromJson("""{"Stop":{"id":0,"time":0},"Failure":{}}""", Message[string, bool]).error(default(SerdeError))
+let mixed = rejected(fromJson("""{"Stop":{"id":0,"time":0},"Failure":{}}""", Message[string, bool]))
 assert mixed.kind == invalidValue and mixed.path == "/Failure"
 let shared = """{"Received":{"time":2,"msg":"data","id":1}}"""
-case fromJsonView(shared, Message[TextView, int], copyEscapes = false)
-of Ok(message):
+try:
+  let message = fromJsonView(shared, Message[TextView, int], copyEscapes = false)
   case message
   of Received(data): assert data.sharesInput and data.chars[0] == 'd'
   else: assert false
-of Err(e): assert false, e.message
+except SerdeFailure as failure: panic diagnostic(failure).message

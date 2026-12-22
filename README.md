@@ -4,8 +4,13 @@
 > This is an experimental library for testing ideas in Nimony.
 > It is under active development and **not production-ready**.
 
-JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.2, protocol 1). No DOM. `import sersir_json`
+JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.4b, Protocol 2). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
+
+Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
+or catch it and call `diagnostic(failure)` for an owned kind, message and path.
+Use the [pinned core](.github/workflows/ci.yml) and Nimony `e5cbbd77`.
+See the [migration guide](https://github.com/gabbhack/sersir/blob/0ebd5c2fc0f9e8f9c73e92cc9a928e0da95ff3a3/docs/migration.md).
 
 ## Build
 
@@ -31,19 +36,16 @@ type User[T] {.serde(renameAll(SnakeCase)).} = object
   firstName {.aliases("name", SnakeCase).}: T
   visits {.defaultValue.}: uint32
 let input = """{"name":"Ada"}"""
-case fromJson(input, User[string])
-of Ok(user):
+try:
+  let user = fromJson(input, User[string])
   assert user.firstName == "Ada" and user.visits == 0
-  case toJson(user)
-  of Ok(wire): assert wire == """{"first_name":"Ada","visits":0}"""
-  of Err(e): assert false, e.message
-of Err(e): assert false, e.message
+  let wire = toJson(user)
+  assert wire == """{"first_name":"Ada","visits":0}"""
 
-case fromJsonBorrowed(input, User[TextSpan])
-of Ok(doc):
+  let doc = fromJsonBorrowed(input, User[TextSpan])
   assert doc[doc.value.firstName] == "Ada"
   discard toJson(doc) # pass the document, not its detached spans
-of Err(e): assert false, e.message
+except SerdeFailure as e: panic diagnostic(e).message
 ```
 
 | Call | Lifetime and cost |
@@ -51,7 +53,7 @@ of Err(e): assert false, e.message
 | `fromJson(input, T)` | Owned result. `string` materializes its value. No retained input. |
 | `fromJsonView(input, T)` | `TextView` retains a COW string and a range. Short inline strings copy. Escapes need decoded storage; `copyEscapes = false` rejects them. |
 | `fromJsonBorrowed(input, T)` | One input borrow; resolve `TextSpan` as `doc[part]`. Reject escaped spans. Use `string` for fields that must decode escapes. |
-| `borrowJsonString(input)` | One plain JSON string → direct read-only `openArray[char]`; raises `SerdeFailure` instead of returning a `Result`. |
+| `borrowJsonString(input)` | One plain JSON string → direct read-only `openArray[char]`. |
 | `toJson(value)` | Compact UTF-8 output. Accepts owned values, views, write-only slices and complete borrowed documents. |
 
 `TextView.chars` borrows UTF-8 bytes from the view. `$view` returns a standalone
@@ -76,14 +78,16 @@ proc next(n: var int): int {.raises: SerdeFailure.} =
 
 var n = 0
 let output = newStringStream()
-case writeJsonArray(output, 3, n, next)
-of Ok(bytes): assert bytes == 7 and output.data == "[1,2,3]"
-of Err(e): assert false, e.message
+try:
+  let bytes = writeJsonArray(output, 3, n, next)
+  assert bytes == 7 and output.data == "[1,2,3]"
+except SerdeFailure as e: panic diagnostic(e).message
 
 var total = 0
-case readJsonArray(newStringStream(output.data), int, total, add)
-of Ok(count): assert count == 3 and total == 6
-of Err(e): assert false, e.message
+try:
+  let count = readJsonArray(newStringStream(output.data), int, total, add)
+  assert count == 3 and total == 6
+except SerdeFailure as e: panic diagnostic(e).message
 ```
 
 - `readJson(stream, T)` decodes one complete message through EOF. `writeJson(stream, value)`
@@ -104,6 +108,5 @@ are arrays, ordinal enum values are strings. `Table[string,T]` needs
 and is rejected on write. Native sums use exactly one external tag. See
 [nested models](docs/models.md).
 
-Except for `borrowJsonString`, entry points return `Result[..., SerdeError]`.
-`e.path` is an RFC 6901 pointer, e.g. `/0/scores/1`. Error kind may differ
+`diagnostic(failure).path` is an RFC 6901 pointer, e.g. `/0/scores/1`. Error kind may differ
 between malformed and mistyped values. This is not a canonical encoder.
