@@ -3,7 +3,7 @@
 - **Breaking:** `fromJson`, `fromJsonView`, `fromJsonBorrowed`, `toJson` and all
   `sersir_json/io` calls return values directly and raise `SerdeFailure`.
   No `Result`, `Ok` or `Err` exports. Use `diagnostic(failure)` for an owned
-  error. See the [migration guide](https://github.com/gabbhack/sersir/blob/0ebd5c2fc0f9e8f9c73e92cc9a928e0da95ff3a3/docs/migration.md).
+  error. See the [migration guide](https://github.com/gabbhack/sersir/blob/e8dd359271d3c5cc43f3834b76c4061d27634f64/docs/migration.md).
 - Upgrade with the [pinned core](.github/workflows/ci.yml). Wire format,
   storage and borrowing rules are unchanged.
 
