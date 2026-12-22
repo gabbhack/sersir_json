@@ -1,6 +1,5 @@
 import checkcalls
 import sersir/conformance
-when SersirProtocolVersion != 2: {.error: "requires Sersir Protocol 2".}
 import sersir_json
 import sersir_json/io
 import std/[streams, assertions]

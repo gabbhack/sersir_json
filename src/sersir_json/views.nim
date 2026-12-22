@@ -2,6 +2,7 @@
 import std/[parseutils, unicode]
 import sersir
 import sersir/keys
+include boundary
 
 type
   TextView* = object
@@ -260,7 +261,7 @@ proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedes
     raises: SerdeFailure.} =
   ## Read owned values. Do not retain input or accept span requests.
   var d = ViewReader(input: input, retained: false)
-  result = decode(d, T)
+  result = closed(decode[ViewReader, T])(d, T)
 
 proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedesc[T];
     copyEscapes = true): T {.untyped, raises: SerdeFailure.} =
@@ -268,13 +269,13 @@ proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedes
   ## storage; pass copyEscapes = false to reject such payloads instead.
   let backing = input
   var d = ViewReader(input: input, retained: true, backing: backing, copyEscapes: copyEscapes)
-  result = decode(d, T)
+  result = closed(decode[ViewReader, T])(d, T)
 
 proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]): Borrowed[T,
     char] {.untyped, raises: SerdeFailure.} =
   ## One input borrow. Resolve `TextSpan` fields with `doc[part]`.
   var d = ViewReader(input: input, lend: true, retained: false)
-  result = decodeBorrowed(input, d, T)
+  result = closed(decodeBorrowed[char, ViewReader, T])(input, d, T)
 
 proc borrowJsonString*(input: openArray[char]): openArray[char] {.readonlyView, raises: SerdeFailure.} =
   ## Exactly one plain JSON string.

@@ -1,6 +1,7 @@
 ## Text output for one message.
 import std/unicode
 import sersir
+include boundary
 
 type
   JsonWriter*[B] = object
@@ -103,9 +104,9 @@ proc finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
 proc toJson*[T: Serializable[JsonWriter[string]]](value: T): string {.untyped, raises: SerdeFailure.} =
   ## Encode one owned JSON document. Text must be UTF-8.
   var s = writer("")
-  result = encode(s, value)
+  result = closed(encode[string, JsonWriter[string], T])(s, value)
 
 proc toJson*[T: Serializable[JsonWriter[string]]](doc: Borrowed[T, char]): string {.untyped, raises: SerdeFailure.} =
   ## Preserve the document context while serializing its TextSpan fields.
   var s = writer(doc.source, "")
-  result = encode(s, doc.value)
+  result = closed(encode[string, JsonWriter[string], T])(s, doc.value)
