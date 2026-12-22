@@ -9,11 +9,16 @@ proc next(n: var int): int {.raises: SerdeFailure.} =
 
 var n = 0
 let output = newStringStream()
-case writeJsonArray(output, 3, n, next)
-of Ok(bytes): assert bytes == 7 and output.data == "[1,2,3]"
-of Err(e): assert false, e.message
+try:
+  let bytes = writeJsonArray(output, 3, n, next)
+  assert bytes == 7 and output.data == "[1,2,3]"
+except SerdeFailure as failure: panic diagnostic(failure).message
 
 var total = 0
-case readJsonArray(newStringStream(output.data), int, total, add)
-of Ok(count): assert count == 3 and total == 6
-of Err(e): assert false, e.message
+try:
+  let count = readJsonArray(newStringStream(output.data), int, total, add)
+  assert count == 3 and total == 6
+except SerdeFailure as failure: panic diagnostic(failure).message
+
+when declared(Result) or declared(Ok) or declared(Err):
+  {.error: "unexpected result export".}
