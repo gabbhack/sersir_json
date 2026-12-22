@@ -10,8 +10,9 @@ type
     shared: bool
   ViewReader = object
     input: openArray[char]
-    pos: int
-    lend: bool
+    # Generic entry points construct this cursor in the caller.
+    pos: int = 0
+    lend: bool = false
     case retained: bool
     of true:
       backing: string

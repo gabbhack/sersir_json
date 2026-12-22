@@ -13,8 +13,8 @@ type
     eof: bool
   Output = object
     stream: Stream
-    text: string
-    sent: int
+    text: string = ""
+    sent: int = 0
 
 const chunk = 4096
 
