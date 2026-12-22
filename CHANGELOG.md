@@ -3,7 +3,9 @@
 - **Breaking:** `fromJson`, `fromJsonView`, `fromJsonBorrowed`, `toJson` and all
   `sersir_json/io` calls return values directly and raise `SerdeFailure`.
   No `Result`, `Ok` or `Err` exports. Use `diagnostic(failure)` for an owned
-  error. See the [migration guide](https://github.com/gabbhack/sersir/blob/cb8c1229db454c6ec5ca0d4a774839ffda312e66/docs/migration.md).
+  error. See the [migration guide](https://github.com/gabbhack/sersir/blob/49dbfb9c207702ee787df4d829605038613e097e/docs/migration.md).
+- Require Protocol 2 at import. Model overloads cannot replace complete
+  message calls or stream callback loops. Custom codecs still work.
 - Upgrade with the [pinned core](.github/workflows/ci.yml). Wire format,
   storage and borrowing rules are unchanged.
 

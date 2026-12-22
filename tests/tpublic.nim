@@ -25,5 +25,5 @@ when declared(JsonWriter) or declared(matchField) or declared(serde) or declared
     declared(readJson) or declared(writePlainText) or declared(Opt) or declared(ssWriteFlag):
   {.error: "unexpected export from sersir_json".}
 
-when declared(Result) or declared(Ok) or declared(Err):
-  {.error: "unexpected result export".}
+when declared(closed) or declared(Result) or declared(Ok) or declared(Err):
+  {.error: "unexpected internal or result export".}
