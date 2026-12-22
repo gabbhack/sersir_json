@@ -4,6 +4,7 @@ import sersir
 export serialize, deserialize, diagnostic, SerdeError, SerdeFailure
 import sersir/series
 import sersir_json/[views, writer]
+include boundary
 
 type
   Reader = object
@@ -94,14 +95,14 @@ proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T]): T {.un
   ## Read through EOF. No TextSpan or references into the refill buffer.
   var d: Reader
   initReader(d, input)
-  result = decode(d, T)
+  result = closed(decode[Reader, T])(d, T)
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
     consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
   ## Deliver items synchronously. An error does not roll back earlier items.
   var d: Reader
   initReader(d, input)
-  let n = d.readSeries(T, state, consume)
+  let n = closed(readSeries[Reader, T, C])(d, T, state, consume)
   d.finishRead()
   result = n
 
@@ -137,16 +138,16 @@ proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
 proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.untyped, raises: SerdeFailure.} =
   ## Byte count on success. A failing write may leave a prefix in the stream.
   var s = writer(Output(stream: output))
-  result = encode(s, value)
+  result = closed(encode[int, JsonWriter[Output], T])(s, value)
 
 proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): int {.untyped,
     raises: SerdeFailure.} =
   var s = writer(doc.source, Output(stream: output))
-  result = encode(s, doc.value)
+  result = closed(encode[int, JsonWriter[Output], T])(s, doc.value)
 
 proc writeJsonArray*[T: Serializable[JsonWriter[Output]]; C](output: Stream; count: int; state: var C;
     produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
   ## Stream a known number of items. No seq[T] or whole-document buffer.
   var s = writer(Output(stream: output))
-  s.writeSeries(count, state, produce)
+  closed(writeSeries[JsonWriter[Output], T, C])(s, count, state, produce)
   result = s.finishWrite()
