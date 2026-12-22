@@ -9,8 +9,12 @@ loads the in-memory API. Import `sersir` for models and `sersir_json/io` for str
 
 Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
 or catch it and call `diagnostic(failure)` for an owned kind, message and path.
+The adapter does not export the error kind names. For comparisons like
+`diagnostic(failure).kind == trailingData`, also `import sersir/protocol`
+(or `import sersir` for models). The adapter checks Protocol 2 at import.
+
 Use the [pinned core](.github/workflows/ci.yml) and Nimony `e5cbbd77`.
-See the [migration guide](https://github.com/gabbhack/sersir/blob/e8dd359271d3c5cc43f3834b76c4061d27634f64/docs/migration.md).
+See the [migration guide](https://github.com/gabbhack/sersir/blob/04bd9c8718e2cd415cfd23434e9f70331131fe33/docs/migration.md).
 
 ## Build
 

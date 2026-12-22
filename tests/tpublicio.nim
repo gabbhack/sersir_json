@@ -20,5 +20,5 @@ try:
   assert count == 3 and total == 6
 except SerdeFailure as failure: panic diagnostic(failure).message
 
-when declared(Result) or declared(Ok) or declared(Err):
-  {.error: "unexpected result export".}
+when declared(closed) or declared(Result) or declared(Ok) or declared(Err):
+  {.error: "unexpected internal or result export".}
