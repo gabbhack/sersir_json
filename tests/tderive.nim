@@ -1,5 +1,6 @@
+import checkcalls
 import sersir_json
-import std/[assertions, result, opt]
+import std/[assertions, opt]
 import sersir
 
 var unknownKeys {.threadvar.}: seq[string]
@@ -40,40 +41,37 @@ type
     of true: value: int
     of false: error: string
 let u = Profile(firstName: "Ada", id: 2, memo: "hidden", secret: "private")
-let text = toJson(u)
-assert text.get("") == """{"first_name":"Ada","user-id":2}""", "skip"
+let text = must(toJson(u))
+assert text == """{"first_name":"Ada","user-id":2}""", "skip"
 assert calls == 1
-let back = fromJson("""{"name":"Ada","nested":[null,{"data":[1,2.0]}],"user-id":2,"memo":true}""", Profile)
-assert back.isOk, back.error(default(SerdeError)).message
-let profile = back.get(default(Profile))
+let back = must(fromJson("""{"name":"Ada","nested":[null,{"data":[1,2.0]}],"user-id":2,"memo":true}""", Profile))
+let profile = back
 assert profile.firstName == "Ada" and profile.id == 2 and profile.quota == 3
 assert profile.secret == "" and profile.memo == ""
 assert unknownKeys == @["Profile.nested"]
-assert toJson(profile).get("") == """{"first_name":"Ada","user-id":2,"quota":3}"""
+assert must(toJson(profile)) == """{"first_name":"Ada","user-id":2,"quota":3}"""
 assert calls == 2
-let repeated = fromJson("""{"name":"a","first_name":"b"}""", Profile).error(default(SerdeError))
+let repeated = rejected(fromJson("""{"name":"a","first_name":"b"}""", Profile))
 assert repeated.kind == duplicateField and repeated.path == "/first_name"
-let flags = fromJson("""{"old":4,"readOnly":7,"writeOnly":[false]}""", Flags)
-assert flags.isOk
-assert toJson(flags.get(default(Flags))).get("") == """{"writeOnly":42,"new":4,"note":0}"""
+let flags = must(fromJson("""{"old":4,"readOnly":7,"writeOnly":[false]}""", Flags))
+assert must(toJson(flags)) == """{"writeOnly":42,"new":4,"note":0}"""
 let e = Event(stamp: 1, delta: 3, `type`: "ok")
 let eventText = """{"stamp":2,"delta":4,"type":"ok"}"""
-assert toJson(e).get("") == eventText
-assert fromJson(eventText, Event).get(default(Event)) == e
+assert must(toJson(e)) == eventText
+assert must(fromJson(eventText, Event)) == e
 let okText = """{"value":5}"""
-assert toJson(Answer(success: true, value: 5)).get("") == okText
-let answer = fromJson(okText, Answer).get(default(Answer))
+assert must(toJson(Answer(success: true, value: 5))) == okText
+let answer = must(fromJson(okText, Answer))
 assert answer.success and answer.value == 5
-let other = fromJson("""{"error":"no"}""", Answer).get(default(Answer))
+let other = must(fromJson("""{"error":"no"}""", Answer))
 assert not other.success and other.error == "no"
-assert fromJson("""{"value":5,"error":"no"}""", Answer).error(default(SerdeError)).kind == invalidValue
+assert rejected(fromJson("""{"value":5,"error":"no"}""", Answer)).kind == invalidValue
 
 # Only the nominal type crosses the module boundary.
 from nested import One
 let nestedJson = """{"two":{"three":{"four":{"five":{"six":{"seven":{}}}}}}}"""
-let deep = fromJson(nestedJson, One)
-assert deep.isOk
-assert toJson(deep.get(default(One))).get("") == nestedJson
+let deep = must(fromJson(nestedJson, One))
+assert must(toJson(deep)) == nestedJson
 
 proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
 proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
@@ -104,27 +102,27 @@ type
     testUpper {.renamed(UpperSnakeCase).}: int
     literal {.renamed("a\"b/c").}: int
 let priv = """{"title":"A","private":7}"""
-let redacted = fromJson(priv, Redacted).get(default(Redacted))
+let redacted = must(fromJson(priv, Redacted))
 assert redacted.private == 7
-assert toJson(redacted).get("") == """{"title":"A"}"""
-let public = fromJson(priv, PublicInput).get(default(PublicInput))
+assert must(toJson(redacted)) == """{"title":"A"}"""
+let public = must(fromJson(priv, PublicInput))
 assert public.title == "A" and public.private == 0
-assert toJson(public).get("") == """{"title":"A","private":0}"""
+assert must(toJson(public)) == """{"title":"A","private":0}"""
 let notes = """{"note":"memo","more":["text",null]}"""
-assert toJson(fromJson(notes, Notes).get(default(Notes))).get("") == notes
-let flag = fromJson("{}", Flag)
-assert flag.isOk and not flag.get(default(Flag)).hasValue
+assert must(toJson(must(fromJson(notes, Notes)))) == notes
+let flag = must(fromJson("{}", Flag))
+assert not flag.hasValue
 let names = """{"testCamel":0,"FIRST-NAME":0,"test-kebab":0,"TestPascal":0,"test/path":0,"test plain":0,"test_snake":0,"Test-Train":0,"TEST_UPPER":0,"a\"b/c":0}"""
-assert toJson(default(Names)).get("") == names
-assert fromJson(names, Names).isOk
+assert must(toJson(default(Names))) == names
+discard must(fromJson(names, Names))
 
 proc strict(model: static[string]; field: string) {.raises: SerdeFailure.} =
   reject(unknownField, model & ": unknown field " & field)
 proc readGeneric[T; D: Deserializer](d: var D): T {.untyped, raises: SerdeFailure.} = deserialize(d, T)
 type Entry {.serde(onUnknownKeys(strict)).} = object
   number {.deserializeWith(readGeneric).}: int
-let forward = fromJson("""{"future":[1,{"k":null}],"title":"kept"}""", PublicInput)
-assert forward.get(default(PublicInput)).title == "kept"
-let unexpected = fromJson("""{"new/key":true}""", Entry).error(default(SerdeError))
+let forward = must(fromJson("""{"future":[1,{"k":null}],"title":"kept"}""", PublicInput))
+assert forward.title == "kept"
+let unexpected = rejected(fromJson("""{"new/key":true}""", Entry))
 assert unexpected.kind == unknownField and unexpected.path == "/new~1key"
-assert fromJson("""{"number":4}""", Entry).get(default(Entry)).number == 4
+assert must(fromJson("""{"number":4}""", Entry)).number == 4

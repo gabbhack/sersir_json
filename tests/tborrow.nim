@@ -1,7 +1,8 @@
+import checkcalls
 import sersir_json
 ## The read-only slices point at the caller's storage, including inline strings.
 import sersir
-import std/[assertions, result, opt]
+import std/[assertions, opt]
 
 type Color = enum red, blue
 
@@ -21,8 +22,8 @@ proc checkJson() =
   var text = """{"tags":["hi","",null],"id":9,"name":"hello"}"""
   text.add ' '
   block:
-    case fromJsonBorrowed(text, Entry[TextSpan])
-    of Ok(doc):
+    try:
+      let doc = fromJsonBorrowed(text, Entry[TextSpan])
       let name = doc[doc.value.name]
       assert name == "hello"
       assert cast[uint](addr name[0]) == cast[uint](readRawData(text, 38))
@@ -31,51 +32,51 @@ proc checkJson() =
       assert cast[uint](addr hi[0]) == cast[uint](readRawData(text, 10))
       assert doc[doc.value.tags[1].get(default(TextSpan))].len == 0
       assert doc.value.tags[2].isNone
-      assert toJson(name).get("") == "\"hello\""
-      assert toJson(doc).get("") == """{"name":"hello","id":9,"tags":["hi","",null]}"""
-      let detached = toJson(doc.value).error(default(SerdeError))
+      assert must(toJson(name)) == "\"hello\""
+      assert must(toJson(doc)) == """{"name":"hello","id":9,"tags":["hi","",null]}"""
+      let detached = rejected(toJson(doc.value))
       assert detached.kind == unsupportedValue and detached.path == "/name"
-    of Err(e): assert false, e.message
+    except SerdeFailure as failure: panic diagnostic(failure).message
   text.add ' ' # the borrow has ended
   let mixed = """{"\u006cabel":"λ","escaped":"a\tb","color":"r\u0065d","ignored":{"a\nb":["\t"]}}"""
-  case fromJsonBorrowed(mixed, Mixed)
-  of Ok(doc):
+  try:
+    let doc = fromJsonBorrowed(mixed, Mixed)
     assert doc[doc.value.label] == "λ" and doc.value.label.len == 2
     assert doc.value.escaped == "a\tb" and doc.value.color == red
-    assert toJson(doc).get("") == """{"label":"λ","escaped":"a\tb","color":"red"}"""
-  of Err(e): assert false, e.message
+    assert must(toJson(doc)) == """{"label":"λ","escaped":"a\tb","color":"red"}"""
+  except SerdeFailure as failure: panic diagnostic(failure).message
   let row = """{"name":"x","id":1,"tags":[null,"m\tn"]}"""
-  let bad = fromJsonBorrowed(row, Entry[TextSpan]).error(default(SerdeError))
+  let bad = rejected(fromJsonBorrowed(row, Entry[TextSpan]))
   assert bad.kind == unsupportedValue and bad.path == "/tags/1"
   let badSkip = """{"name":"x","id":1,"tags":[],"unknown":{"key":"\q"}}"""
-  assert fromJsonBorrowed(badSkip, Entry[TextSpan]).error(default(SerdeError)).kind == invalidSyntax
-  assert fromJsonBorrowed("\"ok\"0", TextSpan).error(default(SerdeError)).kind == trailingData
-  assert fromJsonBorrowed("\"\xFF\"", TextSpan).error(default(SerdeError)).kind == invalidValue
-  assert fromJsonBorrowed("\"red\"", Color).isOk
-  assert fromJsonView("\"x\"", TextSpan).error(default(SerdeError)).kind == unsupportedValue
-  assert fromJson("\"x\"", TextSpan).error(default(SerdeError)).kind == unsupportedValue
-  assert fromJsonBorrowed("[1,2]", ByteSpan).error(default(SerdeError)).kind == unsupportedValue
+  assert rejected(fromJsonBorrowed(badSkip, Entry[TextSpan])).kind == invalidSyntax
+  assert rejected(fromJsonBorrowed("\"ok\"0", TextSpan)).kind == trailingData
+  assert rejected(fromJsonBorrowed("\"\xFF\"", TextSpan)).kind == invalidValue
+  discard must(fromJsonBorrowed("\"red\"", Color))
+  assert rejected(fromJsonView("\"x\"", TextSpan)).kind == unsupportedValue
+  assert rejected(fromJson("\"x\"", TextSpan)).kind == unsupportedValue
+  assert rejected(fromJsonBorrowed("[1,2]", ByteSpan)).kind == unsupportedValue
 
 proc checkDirect() {.raises: SerdeFailure.} =
   let input = " \"yes\" "
   let chars = borrowJsonString(input)
   assert chars == "yes"
   assert cast[uint](addr chars[0]) == cast[uint](readRawData(input, 2))
-  case fromJsonBorrowed(input, TextSpan)
-  of Ok(doc):
+  try:
+    let doc = fromJsonBorrowed(input, TextSpan)
     let small = doc[doc.value]
     assert cast[uint](addr small[0]) == cast[uint](addr chars[0])
-  of Err(e): assert false, e.message
+  except SerdeFailure as failure: panic diagnostic(failure).message
   let buf = ['-', '"', 'x', '"', '-']
   let sub = buf.toOpenArray(1, 3)
   assert cast[uint](addr borrowJsonString(sub)[0]) == cast[uint](addr buf[2])
   assert borrowJsonString("\"\"").len == 0
   let raw = "x\x00\t\n\b\f\r\x1f\"\\λ"
-  assert toJson(raw.toOpenArray()).get("") == "\"x\\u0000\\t\\n\\b\\f\\r\\u001f\\\"\\\\λ\""
+  assert must(toJson(raw.toOpenArray())) == "\"x\\u0000\\t\\n\\b\\f\\r\\u001f\\\"\\\\λ\""
   let invalid = "\xFF"
-  assert toJson(invalid.toOpenArray()).error(default(SerdeError)).kind == invalidValue
+  assert rejected(toJson(invalid.toOpenArray())).kind == invalidValue
   let borrowed = Packet[openArray[char]](payload: chars, id: 2)
-  assert toJson(borrowed).get("") == """{"payload":"yes","id":2}"""
+  assert must(toJson(borrowed)) == """{"payload":"yes","id":2}"""
   try:
     discard borrowJsonString("\"a\\tb\"")
     assert false
@@ -90,10 +91,10 @@ proc checkDirect() {.raises: SerdeFailure.} =
 proc checkBytes() =
   let raw = [0'u8, 128, 255]
   let row = Packet[openArray[byte]](payload: raw, id: 7)
-  assert toJson(row).get("") == """{"payload":[0,128,255],"id":7}"""
-  assert fromJson("[0,128, 255]", seq[byte]).get(@[]) == @[0'u8, 128, 255]
+  assert must(toJson(row)) == """{"payload":[0,128,255],"id":7}"""
+  assert must(fromJson("[0,128, 255]", seq[byte])) == @[0'u8, 128, 255]
   for s in ["[0,256]", "[0,-1]"]:
-    let e = fromJson(s, seq[byte]).error(default(SerdeError))
+    let e = rejected(fromJson(s, seq[byte]))
     assert e.kind == outOfRange and e.path == "/1"
 
 # A field hook can consume bytes without owning or returning them.
@@ -120,16 +121,17 @@ proc checkHooks() =
   var text = """{"start":"sample","id":7}"""
   text.add ' '
   let start = cast[uint](readRawData(text, 10))
-  assert fromJsonView(text, TextProbe).get(default(TextProbe)).start == start
-  case fromJsonBorrowed(text, TextProbe)
-  of Ok(doc): assert doc.value.start == start and doc.value.id == 7
-  of Err(e): assert false, e.message
+  assert must(fromJsonView(text, TextProbe)).start == start
+  try:
+    let doc = fromJsonBorrowed(text, TextProbe)
+    assert doc.value.start == start and doc.value.id == 7
+  except SerdeFailure as failure: panic diagnostic(failure).message
   let escaped = """{"start":"a\nb","id":7}"""
-  assert fromJsonView(escaped, TextProbe).get(default(TextProbe)).start == 1
-  assert fromJson(escaped, TextProbe).get(default(TextProbe)).start == 1
-  let bad = fromJsonView("""{"start":"","id":7}""", TextProbe).error(default(SerdeError))
+  assert must(fromJsonView(escaped, TextProbe)).start == 1
+  assert must(fromJson(escaped, TextProbe)).start == 1
+  let bad = rejected(fromJsonView("""{"start":"","id":7}""", TextProbe))
   assert bad.kind == invalidValue and bad.path == "/start"
-  assert fromJson("""{"start":[0,255],"id":9}""", ByteProbe).get(default(ByteProbe)).start == 1
+  assert must(fromJson("""{"start":[0,255],"id":9}""", ByteProbe)).start == 1
 
 checkJson()
 try: checkDirect()
