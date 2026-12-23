@@ -110,3 +110,20 @@ proc toJson*[T: Serializable[JsonWriter[string]]](doc: Borrowed[T, char]): strin
   ## Preserve the document context while serializing its TextSpan fields.
   var s = writer(doc.source, "")
   result = closed(encode[string, JsonWriter[string], T])(s, doc.value)
+
+proc reuse(s: var JsonWriter[string]; output: var string) =
+  output.setLen(0)
+  swap(s.buf, output)
+
+proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value: T) {.untyped, raises: SerdeFailure.} =
+  ## Replace a separate output buffer. A failed write leaves it empty.
+  var s = writer("")
+  s.reuse(output)
+  output = closed(encode[string, JsonWriter[string], T])(s, value)
+
+proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; doc: Borrowed[T, char])
+    {.untyped, raises: SerdeFailure.} =
+  ## Resolve spans in the document and reuse a separate output buffer.
+  var s = writer(doc.source, "")
+  s.reuse(output)
+  output = closed(encode[string, JsonWriter[string], T])(s, doc.value)
