@@ -1,7 +1,7 @@
 ## Buffered blocking streams. Callers own, flush and close their streams.
 import std/streams
 import sersir
-export serialize, deserialize, diagnostic, SerdeError, SerdeFailure
+export serialize, deserialize, diagnostic, SerdeError, SerdeFailure, DecodeLimits, DefaultDecodeLimits
 import sersir/series
 import sersir_json/[views, writer]
 include boundary
@@ -10,7 +10,8 @@ type
   Reader = object
     input: Stream
     buf: string
-    pos, used: int
+    limits: DecodeLimits
+    pos, used, depth, remaining: int
     eof: bool
   Output = object
     stream: Stream
@@ -19,18 +20,23 @@ type
 
 const chunk = 4096
 
-proc initReader(d: out Reader; input: Stream) =
-  d = Reader(input: input, buf: newString(chunk))
+proc initReader(d: out Reader; input: Stream; limits: DecodeLimits) {.raises: SerdeFailure.} =
+  limits.checkLimits()
+  d = Reader(input: input, buf: newString(chunk), limits: limits, remaining: limits.maxInputBytes)
 
 proc raw(d: var Reader): char {.raises: SerdeFailure.} =
   if d.pos == d.used:
     if d.eof: return '\0'
     if d.input.readDataStrImpl == nil and d.input.readDataImpl == nil:
       reject(ioFailure, "stream does not support reads")
+    # At the exact limit, probe one byte to distinguish EOF from a longer message.
+    let request = max(1, min(chunk, d.remaining))
     try:
-      d.used = d.input.readDataStr(d.buf, 0 .. chunk - 1)
+      d.used = d.input.readDataStr(d.buf, 0 .. request - 1)
     except: reject(ioFailure, "stream read failed")
-    if d.used < 0 or d.used > chunk: reject(ioFailure, "invalid stream read length")
+    if d.used < 0 or d.used > request: reject(ioFailure, "invalid stream read length")
+    if d.used > d.remaining: reject(outOfRange, "input byte limit exceeded")
+    d.remaining -= d.used
     d.pos = 0
     if d.used == 0:
       d.eof = true
@@ -59,6 +65,9 @@ proc token(d: var Reader): string {.raises: SerdeFailure.} =
     while true:
       let c = d.raw()
       if c == '\0': reject(invalidSyntax, "unterminated string")
+      # At most six source bytes per decoded byte. scanText checks the exact size.
+      if (escaped or c != '"') and (result.len - 1) div 6 >= d.limits.maxStringBytes:
+        reject(outOfRange, "string byte limit exceeded")
       result.add c
       inc d.pos
       if escaped: escaped = false
@@ -74,7 +83,7 @@ proc token(d: var Reader): string {.raises: SerdeFailure.} =
 
 proc scalar[T](d: var Reader; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
   let text = d.token()
-  result = fromJson(text, T)
+  result = fromJson(text, T, d.limits)
 
 proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} = d.scalar(bool)
 proc readString*(d: var Reader): string {.raises: SerdeFailure.} = d.scalar(string)
@@ -84,24 +93,26 @@ proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.untyped, raise
 proc readPresence*(d: var Reader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
   if not result and d.token() != "null": reject(invalidSyntax, "expected null")
-proc skipScalar(d: var Reader) {.raises: SerdeFailure.} = validateScalar(d.token())
+proc skipScalar(d: var Reader) {.raises: SerdeFailure.} = validateScalar(d.token(), d.limits)
 proc skipKey(d: var Reader) {.raises: SerdeFailure.} = discard d.readString()
 proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
   if d.peek() != '\0': reject(trailingData, "expected end of input")
 
 include framing
 
-proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
+proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
+    limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
   ## Read through EOF. No TextSpan or references into the refill buffer.
   var d: Reader
-  initReader(d, input)
+  initReader(d, input, limits)
   result = closed(decode[Reader, T])(d, T)
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
-    consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
+    consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.};
+    limits = DefaultDecodeLimits): int {.untyped, raises: SerdeFailure.} =
   ## Deliver items synchronously. An error does not roll back earlier items.
   var d: Reader
-  initReader(d, input)
+  initReader(d, input, limits)
   let n = closed(readSeries[Reader, T, C])(d, T, state, consume)
   d.finishRead()
   result = n
