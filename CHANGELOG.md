@@ -3,8 +3,10 @@
 - Verify core `transparent` and `flatten` with independent wire fixtures,
   malformed input, diagnostic paths and zero-copy spans. No adapter API or
   protocol change.
-- Test recursive transparent options in JSON and streaming JSON:
-  null is valid; a non-null token returns `unsupportedValue`.
+- Test recursive transparent options in owned, retained, borrowed and
+  streaming JSON.
+  Accept null and reject a non-null token with `unsupportedValue`, even
+  with unrelated `consumesPresence` overloads in scope.
 
 # 0.4b (unreleased) · Protocol 2
 

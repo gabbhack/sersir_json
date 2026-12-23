@@ -47,7 +47,8 @@ for i in 0 ..< src.len:
 let escaped = """{"id":1,"text":"a\nb"}"""
 assert rejected(fromJsonBorrowed(escaped, Record[TextSpan])).path == "/text"
 
-# A present option only peeks. Reject it before the same decoder runs again.
+# An unrelated private overload must not turn a peek into proof of progress.
+func consumesPresence[D](reader: D): bool = false
 type
   Chain {.serde(transparent).} = ref object
     next: Opt[Chain]
@@ -57,6 +58,10 @@ type
     next: Box[Opt[Box[Indirect]]]
 assert must(fromJson("null", Chain)).next.isNone
 assert rejected(fromJson("1", Chain)).kind == unsupportedValue
+assert must(fromJsonView("null", Chain)).next.isNone
+assert rejected(fromJsonView("1", Chain)).kind == unsupportedValue
+assert must(fromJsonBorrowed("null", Chain)).value.next.isNone
+assert rejected(fromJsonBorrowed("1", Chain)).kind == unsupportedValue
 let bad = rejected(fromJson("""{"link":1}""", Parent))
 assert bad.kind == unsupportedValue and bad.path == "/link"
 assert rejected(fromJson("1", Indirect)).kind == unsupportedValue
