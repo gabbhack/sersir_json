@@ -91,6 +91,8 @@ assert tail.kind == trailingData and tail.path == "" and acc == 10
 let flush = rejected(writeJsonArray(failed, 0, n, produce))
 assert flush.kind == ioFailure and flush.path == ""
 
+# A wildcard in client scope supplies no evidence about the stream reader.
+template consumesPresence(args: varargs[untyped]): bool = false
 type Chain {.serde(transparent).} = ref object
   next: Opt[Chain]
 assert rejected(readJson(oneByte("1"), Chain)).kind == unsupportedValue
