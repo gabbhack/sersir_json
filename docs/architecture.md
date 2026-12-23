@@ -11,8 +11,9 @@ in models. Import `sersir` to declare and use models.
   Neither path needs padding. Only high bytes before the delimiter trigger
   `validateUtf8`. Other targets can locate the delimiter byte by byte.
 - [views](../src/sersir_json/views.nim): one reader for owned, retained and
-  borrowed reads. With schema plans, try the predicted ASCII name, including
-  quotes and colon, without advancing on a miss. Match other names via
+  borrowed reads. With schema plans, look past JSON whitespace for the predicted
+  ASCII name, including quotes and colon. Only advance on a full match within
+  the current buffer. Match other names via
   `sersir/keys.plannedIndex` after unescaping. A projection or perfect hash
   never replaces full equality. Older cores can still use `nextKnownField`.
   Aliases map to the same slot. Strict and hook-enabled readers own unknown
@@ -106,3 +107,5 @@ are machine-specific; the zero-allocation checks are not timing thresholds.
 [records](../bench/records.nim) exercises short keys, misses, ordered and
 reversed wide records, aliases, flattened models, escaping, conditional fields
 and large arrays. See [measurements and tradeoffs](performance.md).
+The opt-in [Twitter benchmark](performance.md#twitterjson) compares an owned
+recursive model with a partial read and two output allocation policies.

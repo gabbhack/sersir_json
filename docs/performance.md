@@ -3,7 +3,7 @@
 ## Setup
 
 Before: `sersir_json` `2a58556` (including both review fixes from PR #9),
-`sersir` `5e7a3ec`. After: this adapter with `sersir` `52c9428`. These
+`sersir` `5e7a3ec`. After: `sersir_json` `340476f` with `sersir` `52c9428`. These
 are **incremental** changes, not a comparison with an unoptimized codec.
 Linux amd64, Ryzen 7 8845H, Nimony `e5cbbd77`, release, counted atomic ARC.
 For each pair put the same `bench/` from this revision in both checkouts.
@@ -103,3 +103,104 @@ separate implementations **and** different compilers, not the speed of a
 Nimony port. Keep `addFloat`: no new dependency, no changed output. A future
 port should separate digit generation from exponent policy and benchmark
 full JSON writes with the existing spelling rules.
+
+## twitter.json
+
+Run `SERSIR=/path/to/core bench/twitter.sh` from the adapter root or pass a
+local file as the only argument. This is separate from the offline CI suite.
+The script checks the SHA-256 of the pinned [simdjson input](https://github.com/simdjson/simdjson/blob/db20beb3464565ef4a7382d54e3f1498d14406c4/jsonexamples/twitter.json),
+builds both release backends, compares their bytes and independently checks
+JSON equality using Python. The identically named [Serde file](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/data/twitter.json)
+differs in 177 integer values. For example, the first status ID is
+`505874924095815681` here, not `505874924095815700`.
+
+- **Full**: 631,515 bytes, 100 statuses and 73 embedded retweets, with owned
+  strings, `uint64` IDs and a recursive [model](../bench/twitter.nim). Reject
+  unknown fields. Preserve explicit nulls and omit absent optional keys.
+- **Compact**: read the 466,906-byte serialization of the same data. The
+  writer also normalizes the order of eight media size objects. This is not
+  a whitespace-only experiment; compare revisions on the *original* to
+  isolate the effect of the new matcher.
+- **Partial**: read eight leaves per top-level status from the original,
+  following [simdjson's selection](https://github.com/simdjson/simdjson/blob/db20beb3464565ef4a7382d54e3f1498d14406c4/benchmark/partial_tweets/simdjson_ondemand.h).
+  Keep owned strings. Sersir validates skipped values, including UTF-8.
+- **Write / reuse**: serialize the full model into a fresh or warmed string.
+  Throughput uses actual bytes read or emitted (decimal MB/s), not the
+  original file size for a compact write.
+
+Same hardware, compiler and flags as above. Build `bench/twitter.nim` once
+per revision and backend; run `taskset -c 5 "$bin" /path/to/twitter.json`.
+Median of 18 process medians, alternating forward/reverse order. Each
+process warms up, then times seven batches of 16 reads or 32 writes.
+Reads include a checksum of the selected fields and destruction of the
+result. File I/O, model preparation for writes and output verification
+are outside timing. No runs were filtered.
+
+Times in **µs/document**. The first two columns use core `5e7a3ec`; the
+last two use `52c9428`. `2a58556` is the code merged by #9. `340476f` is
+the first version of #10. Only the last step changes indentation handling.
+
+| Operation | `9e299d5` | `2a58556` | `340476f` | Final | vs #9 | Final MB/s |
+|---|---:|---:|---:|---:|---:|---:|
+| C full | 1560.5 | 1217.3 | 1031.8 | 763.6 | 1.59× | 827 |
+| C compact | 1460.4 | 1134.2 | 645.5 | 665.1 | 1.71× | 702 |
+| C partial | 1039.5 | 708.0 | 519.9 | 520.3 | 1.36× | 1214 |
+| C write | 893.2 | 544.6 | 382.2 | 393.6 | 1.38× | 1186 |
+| C reuse | 899.0 | 516.9 | 357.6 | 353.5 | 1.46× | 1321 |
+| Native full | 2437.1 | 1941.7 | 1993.6 | 1449.0 | 1.34× | 436 |
+| Native compact | 2314.4 | 1773.3 | 1294.5 | 1290.6 | 1.37× | 362 |
+| Native partial | 1485.8 | 1214.4 | 1071.5 | 1059.9 | 1.15× | 596 |
+| Native write | 1165.7 | 818.6 | 647.4 | 708.6 | 1.16× | 659 |
+| Native reuse | 1086.3 | 799.1 | 643.3 | 667.0 | 1.20× | 700 |
+
+Indentation after a comma used to defeat the predicted key comparison.
+Looking past just the four JSON whitespace bytes within the current buffer
+speeds up full reads by **1.35× C / 1.38× native** vs `340476f`. No change
+in fallback grammar or stream refill policy. In separate C sampling runs,
+`plannedIndex` fell from 15.8% to 0.7% of full read samples. On partial
+reads `scanText` (21.3%), `scanRun` (18.1%) and `validateUtf8` (13.3%)
+remain significant. On reused writes `validateUtf8` took 19.0% and
+`appendKey` 15.6%.
+
+Compared to #9, partial reads dropped from 2,610 to **235 allocations** per
+document. Full and compact reads stayed at 2,967 each, new output strings
+at 17 and reused output at zero. All eight builds produced identical bytes.
+
+The machine was not idle. Relative median absolute deviation across the
+18 process medians was 5.1% (C) and 4.1% (native) for the final full read.
+A separate 14-pair check of `340476f` vs final confirmed the full-read gain.
+Do not infer a write speedup from the indentation change: the writer was
+unchanged and differences varied across runs. In particular, the native
+fresh write was 9% slower in the table but not in the two-version check.
+
+### Same-machine controls
+
+A separate Rust program (rustc 1.100.1, Cargo release, `serde` 1.0.230,
+`serde_json` 1.0.154) used the same owned schema with `Box<Status>`, the
+same byte inputs, batches, checksum and destruction inside the read timer.
+`from_slice` took **1021.1 / 810.7 / 382.0 µs** (full / compact / partial).
+`to_vec` took **238.8 µs** and `to_writer` into a cleared, preallocated
+`Vec<u8>` **237.1 µs**. Output matched byte for byte. Sersir C was faster
+on full reads, slower on the projection and writes. The backends, allocators
+and validation rules differ; these are not general library rankings.
+
+The local C++ projection (simdjson 5.4.1 On Demand, `icelake`, GCC 16.2.1
+`-O3`) took **72.5 µs** with the same eight fields and checksum. This is
+**not** an owned decode: it reuses a padded input, parser and result vector,
+looks up keys in order, returns string views and does not fully validate
+skipped values. It cannot replace the strict full reader.
+
+### Comparing methodologies
+
+- [Serde's benchmark](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/src/main.rs)
+  separates DOM and typed structs. Its [timer](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/src/timer.rs)
+  takes a minimum, stops before dropping the parsed result and preallocates
+  the serialization buffer. Do not compare published numbers to these medians.
+- [Boost.JSON](https://github.com/boostorg/json/blob/926b8eda434bf76d0beb7ab2c49a9102cc60faf9/doc/pages/benchmarks.adoc)
+  distinguishes pool allocation and default allocation, and reuses parser
+  storage. Report output reuse separately from fresh allocation.
+- [Go jsonbench](https://github.com/go-json-experiment/jsonbench/tree/6ccc98709aba2650a3f45facf5f5be8ca647ddfd)
+  separates concrete models, interfaces and raw JSON. It also checks
+  round trips and validation semantics. Twitter exercises strings, nesting
+  and large IDs, not every workload: Canada stresses coordinate arrays and
+  CITM has many numeric object keys.
