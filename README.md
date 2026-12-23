@@ -70,7 +70,7 @@ and [#3576](https://github.com/nim-lang/nimony/issues/3576).
 
 ## Project a record
 
-The [core generator](https://github.com/gabbhack/sersir/blob/460fece3f72693e3216a2e07fd9485db23cbbbe7/docs/annotations.md#transparent-wrappers-and-flat-records)
+The [core generator](https://github.com/gabbhack/sersir/blob/1ff8e976861456cf93f5abd020628ce30aa66cc2/docs/annotations.md#transparent-wrappers-and-flat-records)
 exposes `id` directly. Neither `header` nor `value` adds a key, path
 segment or level of nesting. Borrowed fields still point into the input.
 
