@@ -93,7 +93,9 @@ assert flush.kind == ioFailure and flush.path == ""
 
 # A wildcard in client scope supplies no evidence about the stream reader.
 template consumesPresence(args: varargs[untyped]): bool = false
-type Chain {.serde(transparent).} = ref object
-  next: Opt[Chain]
+type
+  Base = ref object of RootObj
+  Chain {.serde(transparent).} = ref object of Base
+    next: Opt[Chain]
 assert rejected(readJson(oneByte("1"), Chain)).kind == unsupportedValue
 assert must(readJson(oneByte("null"), Chain)).next.isNone

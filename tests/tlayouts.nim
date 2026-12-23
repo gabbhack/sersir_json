@@ -5,7 +5,7 @@ import sersir, sersir_json
 type
   Box[T] {.serde(transparent).} = object
     inner: T
-  Header = object of RootObj
+  Header = ref object of RootObj
     id {.aliases("old/~").}: Box[int]
   Data[T] = object of Header
     text: Box[T]
@@ -50,7 +50,8 @@ assert rejected(fromJsonBorrowed(escaped, Record[TextSpan])).path == "/text"
 # An unrelated private overload must not turn a peek into proof of progress.
 func consumesPresence[D](reader: D): bool = false
 type
-  Chain {.serde(transparent).} = ref object
+  Base = ref object of RootObj
+  Chain {.serde(transparent).} = ref object of Base
     next: Opt[Chain]
   Parent {.serde.} = object
     link: Box[Chain]
