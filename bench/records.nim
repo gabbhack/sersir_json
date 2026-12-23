@@ -54,6 +54,8 @@ operation(readLarge, fromJson(wire, Large)[1023].hidden)
 operation(writeLarge, (toJsonInto(output, large); output.len))
 
 proc run() {.raises: SerdeFailure.} =
+  when not declared(plannedIndex):
+    panic "The records benchmark requires Sersir with plannedIndex"
   tiny = Tiny(id: 42, ok: true)
   wire = toJson(tiny)
   if wire != """{"id":42,"ok":true}""" or readTiny() != 42 or writeTiny() != wire.len or output != wire:
@@ -65,7 +67,7 @@ proc run() {.raises: SerdeFailure.} =
   measure("tiny/escaped", 20000, readTiny)
   wire = "{" & repeat("\"this-is-an-unknown-key-longer-than-inline-storage\":[1],", 8) & "\"id\":42,\"ok\":true}"
   if readTiny() != 42 or streamTiny() != 42: panic "miss fixture"
-  measure("tiny/misses", 3000, readTiny, noAlloc = declared(plannedIndex) and not defined(sersirJsonOwnedKeys))
+  measure("tiny/misses", 3000, readTiny, noAlloc = not defined(sersirJsonOwnedKeys))
   measure("tiny/stream-misses", 2000, streamTiny)
   medium = Profile(person: Identity(accountId: 7, label: "Ada"), hits: 8, enabled: true)
   wire = toJson(medium)

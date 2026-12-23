@@ -6,7 +6,9 @@ Before: `sersir_json` `2a58556` (including both review fixes from PR #9),
 `sersir` `5e7a3ec`. After: `sersir_json` `340476f` with `sersir` `52c9428`. These
 are **incremental** changes, not a comparison with an unoptimized codec.
 Linux amd64, Ryzen 7 8845H, Nimony `e5cbbd77`, release, counted atomic ARC.
-For each pair put the same `bench/` from this revision in both checkouts.
+To reproduce the historical comparison, copy `bench/` from `340476f` to
+both checkouts. The current `records.nim` requires schema plans and checks
+zero allocations on unknown keys; the pre-plan baseline cannot pass it.
 Run `SERSIR=/path/to/core bench/run.sh` for the standard checks. To isolate
 measurements, build before timing, for example from the adapter root:
 
