@@ -46,3 +46,26 @@ for i in 0 ..< src.len:
   assert e.message.len != 0
 let escaped = """{"id":1,"text":"a\nb"}"""
 assert rejected(fromJsonBorrowed(escaped, Record[TextSpan])).path == "/text"
+
+# A present option only peeks. Reject it before the same decoder runs again.
+type
+  Chain {.serde(transparent).} = ref object
+    next: Opt[Chain]
+  Parent {.serde.} = object
+    link: Box[Chain]
+  Indirect {.serde(transparent).} = ref object
+    next: Box[Opt[Box[Indirect]]]
+assert must(fromJson("null", Chain)).next.isNone
+assert rejected(fromJson("1", Chain)).kind == unsupportedValue
+let bad = rejected(fromJson("""{"link":1}""", Parent))
+assert bad.kind == unsupportedValue and bad.path == "/link"
+assert rejected(fromJson("1", Indirect)).kind == unsupportedValue
+assert must(fromJson("null", Indirect)).next.inner.isNone
+
+# An open override for the option itself can consume a non-null token.
+type Custom {.serde(transparent).} = ref object
+  next: Opt[Custom]
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Opt[Custom]]): Opt[Custom] {.raises: SerdeFailure.} =
+  discard deserialize(d, int)
+  result = none[Custom]()
+assert must(fromJson("1", Custom)).next.isNone

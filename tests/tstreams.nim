@@ -90,3 +90,8 @@ let tail = rejected(readJsonArray(oneByte("[4] false"), int, acc, sum))
 assert tail.kind == trailingData and tail.path == "" and acc == 10
 let flush = rejected(writeJsonArray(failed, 0, n, produce))
 assert flush.kind == ioFailure and flush.path == ""
+
+type Chain {.serde(transparent).} = ref object
+  next: Opt[Chain]
+assert rejected(readJson(oneByte("1"), Chain)).kind == unsupportedValue
+assert must(readJson(oneByte("null"), Chain)).next.isNone
