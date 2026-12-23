@@ -120,9 +120,16 @@ when not defined(sersirJsonOwnedKeys):
       # colon in this slice. No speculative advance or lookahead refill.
       if i >= 0:
         let n = names[i].len
-        if text.len - pos >= n + 3 and text[pos] == '"' and text[pos + n + 1] == '"' and
-            text[pos + n + 2] == ':' and (n == 0 or cmpMem(addr text[pos + 1], readRawData(names[i]), n) == 0):
+        var start = pos
+        if text.len - start < n + 3: return -1
+        # After a comma, indentation may precede the opening quote.
+        # Stay inside this refill and leave pos unchanged on a miss.
+        if text[start] != '"':
+          while start < text.len and text[start] in {' ', '\t', '\r', '\n'}: inc start
+          if text.len - start < n + 3 or text[start] != '"': return -1
+        if text[start + n + 1] == '"' and text[start + n + 2] == ':' and
+            (n == 0 or cmpMem(addr text[start + 1], readRawData(names[i]), n) == 0):
           if n > limit: reject(outOfRange, "string byte limit exceeded")
-          pos += n + 3
+          pos = start + n + 3
           return i
       result = -1

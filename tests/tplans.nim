@@ -74,8 +74,22 @@ for text in ["""{"id":7,"ok":true}""", """{ "ok":true, "id" : 7 }""",
   assert must(fromJsonView(text, Tiny)).ok
 assert rejected(fromJson("""{"id":7,"ok":true,"id":1}""", Tiny)).kind == duplicateField
 let valid = """{"id":7,"ok":true}"""
+let indented = "{\"id\":7,\r\n \t\"ok\": true}"
+when declared(expectedKey):
+  # A miss, even at the edge of a refill, must not advance the cursor.
+  let names = ["id", "ok"]
+  let key = ",\r\n \t\"ok\":"
+  var pos = 1
+  for n in 1 ..< key.len:
+    assert must(expectedKey(key.toOpenArray(0, n - 1), pos, 2, names, 1)) == -1 and pos == 1
+  assert must(expectedKey(key, pos, 2, names, 0)) == -1 and pos == 1
+  assert rejected(expectedKey(key, pos, 1, names, 1)).kind == outOfRange and pos == 1
+  assert must(expectedKey(key, pos, 2, names, 1)) == 1 and pos == key.len
+for gap in ["\v", "\f", "\x00", "\x1f"]:
+  let bad = indented.replace("\t", gap)
+  assert rejected(fromJson(bad, Tiny)).kind in {wrongType, invalidSyntax}
+  assert rejected(readJson(newStringStream(bad), Tiny)).kind in {wrongType, invalidSyntax}
 let exact = DecodeLimits(maxItems: 2, maxTotalItems: 2, maxStringBytes: 2)
-assert must(fromJson(valid, Tiny, exact)).ok
 for limits in [DecodeLimits(maxItems: 1), DecodeLimits(maxTotalItems: 1), DecodeLimits(maxStringBytes: 1)]:
   assert rejected(fromJson(valid, Tiny, limits)).kind == outOfRange
   assert rejected(readJson(newStringStream(valid), Tiny, limits)).kind == outOfRange
@@ -115,5 +129,8 @@ assert rejected(readJson(newStringStream(duplicateTag), Tagged)).path == "/type"
 
 # Include every possible split of a predicted ASCII key, its colon and the
 # following value. A speculative comparison must not read stale refill bytes.
-for prefix in 4080 .. 4096:
-  assert must(readJson(newStringStream(repeat(" ", prefix) & valid), Tiny, exact)).id == 7
+for text in [valid, indented]:
+  assert must(fromJson(text, Tiny, exact)).ok
+  for prefix in 4096 - text.len .. 4096:
+    let back = must(readJson(newStringStream(repeat(" ", prefix) & text), Tiny, exact))
+    assert back.id == 7 and back.ok
