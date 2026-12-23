@@ -1,7 +1,8 @@
 ## Strict in-memory JSON. The cursor borrows input, never a lexer token.
-import std/[parseutils, result, unicode]
+import std/[parseutils, unicode]
 import sersir
 import sersir/keys
+include boundary
 
 type
   TextView* = object
@@ -256,28 +257,28 @@ proc validateScalar*(input: openArray[char]) {.raises: SerdeFailure.} =
   d.skipScalar()
   d.finishRead()
 
-proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]): Result[T,
-    SerdeError] {.untyped.} =
+proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]): T {.untyped,
+    raises: SerdeFailure.} =
   ## Read owned values. Do not retain input or accept span requests.
   var d = ViewReader(input: input, retained: false)
-  result = decode(d, T)
+  result = closed(decode[ViewReader, T])(d, T)
 
 proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedesc[T];
-    copyEscapes = true): Result[T, SerdeError] {.untyped.} =
+    copyEscapes = true): T {.untyped, raises: SerdeFailure.} =
   ## Share unescaped TextView payloads. Escapes need decoding into separate
   ## storage; pass copyEscapes = false to reject such payloads instead.
   let backing = input
   var d = ViewReader(input: input, retained: true, backing: backing, copyEscapes: copyEscapes)
-  result = decode(d, T)
+  result = closed(decode[ViewReader, T])(d, T)
 
-proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]):
-    Result[Borrowed[T, char], SerdeError] {.untyped.} =
+proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T]): Borrowed[T,
+    char] {.untyped, raises: SerdeFailure.} =
   ## One input borrow. Resolve `TextSpan` fields with `doc[part]`.
   var d = ViewReader(input: input, lend: true, retained: false)
-  result = decodeBorrowed(input, d, T)
+  result = closed(decodeBorrowed[char, ViewReader, T])(input, d, T)
 
 proc borrowJsonString*(input: openArray[char]): openArray[char] {.readonlyView, raises: SerdeFailure.} =
-  ## Exactly one plain JSON string. No Result wrapper around a raw slice.
+  ## Exactly one plain JSON string.
   var d = ViewReader(input: input, lend: true, retained: false)
   let part = d.plain()
   d.finishRead()

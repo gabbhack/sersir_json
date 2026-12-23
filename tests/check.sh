@@ -50,21 +50,22 @@ NIM
 reject escapeDocument "borrow of 'local' escapes the proc" <<'NIM'
 import sersir_json
 import sersir
-proc parse(): Result[Borrowed[TextSpan, char], SerdeError] =
+proc parse(): Borrowed[TextSpan, char] {.raises: SerdeFailure.} =
   var local = "\"test\""
   result = fromJsonBorrowed(local, TextSpan)
-discard parse()
+try: discard parse()
+except SerdeFailure: discard
 NIM
 reject changeDocument "'text' is borrowed and cannot be mutated" <<'NIM'
 import sersir_json
 import sersir
 proc change() =
   var text = "\"test\""
-  case fromJsonBorrowed(text, TextSpan)
-  of Ok(doc):
+  try:
+    let doc = fromJsonBorrowed(text, TextSpan)
     text.add ' '
     discard doc[doc.value]
-  else: discard
+  except SerdeFailure: discard
 change()
 NIM
 reject changeSpan 'cannot mutate chars' <<'NIM'
@@ -72,22 +73,24 @@ import sersir_json
 import sersir
 proc change() =
   let text = "\"test\""
-  case fromJsonBorrowed(text, TextSpan)
-  of Ok(doc):
+  try:
+    let doc = fromJsonBorrowed(text, TextSpan)
     var chars = doc[doc.value]
     chars[0] = 'q'
-  else: discard
+  except SerdeFailure: discard
 change()
 NIM
-reject escapeSpan "borrow of 'doc' escapes its scope" <<'NIM'
+reject escapeSpan "borrow of 'doc' escapes the proc" <<'NIM'
 import sersir_json
 import sersir
 proc parse(): openArray[char] =
   let text = "\"test\""
-  case fromJsonBorrowed(text, TextSpan)
-  of Ok(doc): result = doc[doc.value]
-  else: panic "invalid"
-discard parse()
+  try:
+    let doc = fromJsonBorrowed(text, TextSpan)
+    result = doc[doc.value]
+  except SerdeFailure: panic "invalid"
+try: discard parse()
+except SerdeFailure: discard
 NIM
 reject escapeString "borrow of 'text' escapes the proc" <<'NIM'
 import sersir_json
@@ -111,7 +114,8 @@ proc leak(text: openArray[char]): openArray[char] {.raises: SerdeFailure.} = tex
 type Bad = distinct int
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[Bad]): Bad {.untyped, raises: SerdeFailure.} =
   result = Bad(d.readChars(leak).len)
-discard fromJsonView("\"x\"", Bad)
+try: discard fromJsonView("\"x\"", Bad)
+except SerdeFailure: discard
 NIM
 reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
 import sersir_json
@@ -119,5 +123,6 @@ import sersir
 type Entry {.serde.} = object
   name: openArray[char]
 let s = """{"name":"hello"}"""
-discard fromJsonBorrowed(s, Entry)
+try: discard fromJsonBorrowed(s, Entry)
+except SerdeFailure: discard
 NIM

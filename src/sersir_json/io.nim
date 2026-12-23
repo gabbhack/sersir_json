@@ -1,9 +1,10 @@
 ## Buffered blocking streams. Callers own, flush and close their streams.
-import std/[streams, result]
+import std/streams
 import sersir
-export serialize, deserialize, Result, Ok, Err, SerdeError, SerdeFailure
+export serialize, deserialize, diagnostic, SerdeError, SerdeFailure
 import sersir/series
 import sersir_json/[views, writer]
+include boundary
 
 type
   Reader = object
@@ -73,9 +74,7 @@ proc token(d: var Reader): string {.raises: SerdeFailure.} =
 
 proc scalar[T](d: var Reader; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
   let text = d.token()
-  case fromJson(text, T)
-  of Ok(v): result = v
-  of Err(e): reject(e.kind, e.message)
+  result = fromJson(text, T)
 
 proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} = d.scalar(bool)
 proc readString*(d: var Reader): string {.raises: SerdeFailure.} = d.scalar(string)
@@ -92,22 +91,20 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
 
 include framing
 
-proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
   ## Read through EOF. No TextSpan or references into the refill buffer.
   var d: Reader
   initReader(d, input)
-  result = decode(d, T)
+  result = closed(decode[Reader, T])(d, T)
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
-    consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.}): Result[int, SerdeError] {.untyped.} =
+    consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
   ## Deliver items synchronously. An error does not roll back earlier items.
   var d: Reader
   initReader(d, input)
-  try:
-    let n = d.readSeries(T, state, consume)
-    d.finishRead()
-    result = ok[int, SerdeError](n)
-  except SerdeFailure as e: result = err[int, SerdeError](diagnostic(e))
+  let n = closed(readSeries[Reader, T, C])(d, T, state, consume)
+  d.finishRead()
+  result = n
 
 proc drain(b: var Output) {.raises: SerdeFailure.} =
   if b.text.len == 0: return
@@ -138,21 +135,19 @@ proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
   s.buf.drain()
   result = s.buf.sent
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): Result[int, SerdeError] {.untyped.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.untyped, raises: SerdeFailure.} =
   ## Byte count on success. A failing write may leave a prefix in the stream.
   var s = writer(Output(stream: output))
-  result = encode(s, value)
+  result = closed(encode[int, JsonWriter[Output], T])(s, value)
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): Result[int,
-    SerdeError] {.untyped.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): int {.untyped,
+    raises: SerdeFailure.} =
   var s = writer(doc.source, Output(stream: output))
-  result = encode(s, doc.value)
+  result = closed(encode[int, JsonWriter[Output], T])(s, doc.value)
 
 proc writeJsonArray*[T: Serializable[JsonWriter[Output]]; C](output: Stream; count: int; state: var C;
-    produce: proc (state: var C): T {.raises: SerdeFailure.}): Result[int, SerdeError] {.untyped.} =
+    produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
   ## Stream a known number of items. No seq[T] or whole-document buffer.
   var s = writer(Output(stream: output))
-  try:
-    s.writeSeries(count, state, produce)
-    result = ok[int, SerdeError](s.finishWrite())
-  except SerdeFailure as e: result = err[int, SerdeError](diagnostic(e))
+  closed(writeSeries[JsonWriter[Output], T, C])(s, count, state, produce)
+  result = s.finishWrite()

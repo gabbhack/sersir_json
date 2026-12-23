@@ -1,7 +1,8 @@
+import checkcalls
 import sersir/conformance
 import sersir_json
 import sersir_json/io
-import std/[streams, assertions, result]
+import std/[streams, assertions]
 
 let wire = """{"ok":true,"text":"A\n","items":[7,null,11],"empty":[]}"""
 checkWriter(toJson, wire)
@@ -22,7 +23,7 @@ checkNamedReader(readOne, """{"b":2,"a":1}""", """{"a":1,"a":2}""", """{"a":1}""
 checkSkip(readOne, """{"extra":[{"k":[false,2]},null],"a":1}""")
 
 for text in ["[", "[1,", "[1,]", "[1,,2]"]:
-  assert fromJson(text, seq[int]).error(default(SerdeError)).kind == invalidSyntax
-  assert readOne(text, seq[int]).error(default(SerdeError)).kind == invalidSyntax
-assert fromJson("[false]", seq[int]).error(default(SerdeError)).kind == wrongType
-assert readOne("[false]", seq[int]).error(default(SerdeError)).kind == wrongType
+  assert rejected(fromJson(text, seq[int])).kind == invalidSyntax
+  assert rejected(readOne(text, seq[int])).kind == invalidSyntax
+assert rejected(fromJson("[false]", seq[int])).kind == wrongType
+assert rejected(readOne("[false]", seq[int])).kind == wrongType
