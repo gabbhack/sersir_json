@@ -2,7 +2,8 @@
 from sersir_json/writer import toJson
 from sersir_json/views import fromJson, fromJsonBorrowed, fromJsonView, borrowJsonString,
   TextView, textView, chars, len, sharesInput, `$`
-from sersir import serialize, deserialize, diagnostic, SerdeError, SerdeFailure, TextSpan, Borrowed, `[]`
+from sersir import serialize, deserialize, diagnostic, SerdeError, SerdeFailure, TextSpan, Borrowed, `[]`,
+  DecodeLimits, DefaultDecodeLimits
 export serialize, deserialize, toJson, fromJson, fromJsonBorrowed, fromJsonView, borrowJsonString,
   TextView, textView, chars, len, sharesInput, `$`, diagnostic, SerdeError,
-  SerdeFailure, TextSpan, Borrowed, `[]`
+  SerdeFailure, TextSpan, Borrowed, `[]`, DecodeLimits, DefaultDecodeLimits
