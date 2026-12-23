@@ -4,29 +4,39 @@ Sersir defines value codecs, errors, derivation, borrowing and sequence traversa
 This package defines the JSON wire representation and transport. No JSON imports
 in models. Import `sersir` to declare and use models.
 
-- [views](../src/sersir_json/views.nim): one UTF-8 scanner for owned, retained
-  and borrowed reads. State is local to the call. A known plain field name
-  goes directly from an input slice to `sersir/keys.matchField`; aliases map
-  to one slot. Escaped names decode first. Unknown names, dynamic table keys
-  and fallback `nextField` can require owned strings.
+- [text](../src/sersir_json/text.nim): scan runs using bounded, unaligned
+  word copies and byte masks. No alignment, padding or sentinel is required.
+  The scalar tail locates the first special byte; non-ASCII runs still go
+  through `validateUtf8`. Small key sets use length and byte comparisons;
+  larger ones fall back to `sersir/keys.matchField`.
+- [views](../src/sersir_json/views.nim): one reader for owned, retained and
+  borrowed reads. Known plain field names are matched directly from slices;
+  aliases map to one slot. Escaped names decode first. Unknown names, dynamic
+  table keys and fallback `nextField` can require owned strings.
+- [numbers](../src/sersir_json/numbers.nim): parse typed integers directly,
+  checking the original length and digits for overflow. Short decimals with
+  exactly representable operands round once in the target precision. Exponents
+  and longer decimals use the standard parser after JSON grammar validation.
 - [framing](../src/sersir_json/framing.nim): shared container grammar and skip
   traversal, included in both readers after scalar operations are defined.
   Unknown values use the same validation and budget as decoded values.
 - [writer](../src/sersir_json/writer.nim): generic output over a string or
-  buffered stream. Escape arbitrary `openArray[char]` directly. Only validated
-  plain `TextView` ranges bypass re-escaping. The writer holds the source while
-  encoding a borrowed document and checks span bounds.
+  buffered stream. For strings, reserve and fill a quoted run (including
+  field separators) in one operation. Only validated plain `TextView` ranges
+  bypass re-escaping. The writer holds the source while encoding a borrowed
+  document and checks span bounds.
 - [io](../src/sersir_json/io.nim): a separate `std/streams` import. A blocking
   read returning zero means EOF. Short reads are allowed, even inside Unicode
-  escapes. One 4096-byte refill buffer feeds a reusable token buffer.
-  The scalar scanner validates each token. A `readChars` callback can inspect
-  plain text directly in the token buffer. Escapes need decoded storage.
-  Never retain a slice after the callback returns. Memory scales with the largest token, nesting,
-  current item and caller state, not just the buffer size. A whole `readJson`
-  result can occupy the entire input size. A single unbounded token can do so too.
+  escapes. Read tokens in place from the 4096-byte refill buffer. Copy only
+  tokens crossing a refill into reusable scratch. A `readChars` callback can
+  inspect plain text directly in either buffer. Escapes need decoded storage.
+  Never retain a slice after the callback returns. Memory scales with the
+  largest token, nesting, current item and caller state, not just the buffer
+  size. A whole `readJson` result can occupy the entire input size. A single
+  unbounded token can do so too.
 
-The writer drains its buffer incrementally. A scalar number can exceed the
-4096-byte drain threshold by its formatted length. Underlying stream exceptions
+The writer drains its fixed 4096-byte buffer incrementally, including when a
+formatted number crosses a block boundary. Underlying stream exceptions
 become `ioFailure`. No transactional rollback, automatic flush, asynchronous I/O
 or multi-document protocol.
 
@@ -48,7 +58,7 @@ or multi-document protocol.
 
 ## Reproduce the key comparison
 
-`bench/run.sh` compiles release C and native twice. `-d:sersirJsonOwnedKeys`
+`bench/run.sh` builds `bench/strings.nim` twice per release backend (C and native). `-d:sersirJsonOwnedKeys`
 disables only the optional `nextKnownField` capability, retaining the generic
 string `case`. Both variants process the same four long keys (one alias), a
 long unescaped value and three scalar values. Seven batches of 10,000 calls;
@@ -68,3 +78,17 @@ These are fixture results, not promises about other schemas or speed. The input
 exists before timing. Escapes, sequences, errors, unknown fields, output buffers
 and streams can allocate. Use [tests](../tests/tstreams.nim) for behavior, not
 benchmarks as correctness tests.
+
+## Compare codec changes
+
+The same command runs [hotpaths](../bench/hotpaths.nim) with normal slice
+lookup on each backend. It measures arrays of records, skipping unknown
+fields, integer and decimal arrays, ASCII, Unicode, sparse and dense escapes,
+buffer reuse and blocking `StringStream` I/O. Inputs are prepared before the
+timed loops. Stream cases include stream construction. Allocation counts
+include the destination and are totals across seven batches.
+
+For a before/after comparison, use the same `bench/` sources, Nimony revision,
+core and release flags with each adapter checkout. Alternate runs on the same
+CPU, check the per-case checksums and compare medians across processes. Times
+are machine-specific; the zero-allocation checks are not timing thresholds.

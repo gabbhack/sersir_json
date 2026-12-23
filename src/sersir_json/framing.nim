@@ -7,10 +7,13 @@ proc enter(d: var Reader; c: char) {.raises: SerdeFailure.} =
   inc d.depth
 
 proc more(d: var Reader; index: int; closing: char): bool {.raises: SerdeFailure.} =
-  if d.peek() == closing: return false
+  let c = d.peek()
+  if c == closing: return false
   if index >= d.limits.maxItems or d.limits.maxTotalItems == 0:
     reject(outOfRange, "container item limit exceeded")
-  if index != 0: d.expect(',')
+  if index != 0:
+    if c != ',': reject(invalidSyntax, "expected ,")
+    inc d.pos
   dec d.limits.maxTotalItems
   result = true
 
