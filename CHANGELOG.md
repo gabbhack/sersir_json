@@ -1,3 +1,10 @@
+# 0.6 (unreleased) · Buffer reuse
+
+- Add `toJsonInto` for repeated writes to one buffer, including complete
+  borrowed documents. A failed write leaves the destination empty.
+- Reuse scalar storage across stream reads. Plain text can be read through
+  a callback for the duration of one token.
+
 # 0.5 (unreleased) · Decode limits
 
 - Accept `DecodeLimits` for owned, retained, borrowed and stream reads.

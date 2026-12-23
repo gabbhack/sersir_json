@@ -18,8 +18,10 @@ in models. Import `sersir` to declare and use models.
   encoding a borrowed document and checks span bounds.
 - [io](../src/sersir_json/io.nim): a separate `std/streams` import. A blocking
   read returning zero means EOF. Short reads are allowed, even inside Unicode
-  escapes. One 4096-byte refill buffer and the current scalar token; the scalar
-  scanner validates each token. Memory scales with the largest token, nesting,
+  escapes. One 4096-byte refill buffer feeds a reusable token buffer.
+  The scalar scanner validates each token. A `readChars` callback can inspect
+  plain text directly in the token buffer. Escapes need decoded storage.
+  Never retain a slice after the callback returns. Memory scales with the largest token, nesting,
   current item and caller state, not just the buffer size. A whole `readJson`
   result can occupy the entire input size. A single unbounded token can do so too.
 
