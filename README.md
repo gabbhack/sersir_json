@@ -4,7 +4,7 @@
 > This is an experimental library for testing ideas in Nimony.
 > It is under active development and **not production-ready**.
 
-JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.4c, Protocol 2). No DOM. `import sersir_json`
+JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.5, Protocol 2). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
 
 Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
@@ -67,6 +67,29 @@ inline strings. Retaining one field may retain the entire input. No extra
 stable, keep the document by value and never mix spans from different documents.
 Do not store raw slices behind a `seq` or `ref`. See Nimony [#3575](https://github.com/nim-lang/nimony/issues/3575)
 and [#3576](https://github.com/nim-lang/nimony/issues/3576).
+
+## Bound untrusted input
+
+Pass `limits` to any reader, including `readJsonArray`, `borrowJsonString` and
+`fromJsonView`. One policy covers the entire message, including unknown fields.
+
+```nim
+import std/assertions
+import sersir_json
+
+let policy = DecodeLimits(maxDepth: 8, maxItems: 100, maxTotalItems: 500,
+    maxStringBytes: 256, maxInputBytes: 16384)
+try:
+  let names = fromJson("""["Hi"]""", seq[string], limits = policy)
+  assert names == @["Hi"]
+except SerdeFailure as failure: panic diagnostic(failure).message
+```
+
+By default only depth is bounded (128 containers). Set finite sizes and
+counts for your workload. Each limit is inclusive and zero allows none
+of that resource. A negative limit gives `invalidValue`. Exceeding a limit
+gives `outOfRange`. Both errors use `SerdeFailure`.
+See [accounting and stream behavior](docs/architecture.md#decode-limits).
 
 ## Project a record
 

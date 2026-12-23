@@ -1,3 +1,12 @@
+# 0.5 (unreleased) · Decode limits
+
+- Accept `DecodeLimits` for owned, retained, borrowed and stream reads.
+  One budget covers field names, decoded text, container counts, total
+  entries and input bytes, including skipped values.
+- Apply the 128-container ceiling to the whole message. This also covers
+  typed input and changes excess skipped depth to `outOfRange`. Update
+  the core checkout with this adapter. Protocol 2 and wire bytes are unchanged.
+
 # 0.4c (unreleased) · Record layouts
 
 - Verify core `transparent` and `flatten` with independent wire fixtures,
