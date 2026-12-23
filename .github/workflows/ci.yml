@@ -27,12 +27,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir
-          ref: 52c9428a0672bf0184119cbee7c2acc1dc8634cc
+          ref: 298641b84ef0cad04e1881b479a76545faaf1173
           path: sersir
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony
         with:
           track: ${{ matrix.mode == 'latest' && 'latest' || 'pinned' }}
+      - name: Check adapter-first Pnak installation
+        if: matrix.mode == 'pinned'
+        run: sersir_json/tests/pnak.sh
       - if: matrix.mode != 'bench'
         run: sersir/tools/ci.sh test sersir_json
       - if: matrix.mode == 'bench'
