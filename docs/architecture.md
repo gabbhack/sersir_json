@@ -11,8 +11,7 @@ in models. Import `sersir` to declare and use models.
   and fallback `nextField` can require owned strings.
 - [framing](../src/sersir_json/framing.nim): shared container grammar and skip
   traversal, included in both readers after scalar operations are defined.
-  Unknown values are validated. Skips stop at depth 128. This is **not** a
-  general limit on decoded model depth, input bytes or collection length.
+  Unknown values use the same validation and budget as decoded values.
 - [writer](../src/sersir_json/writer.nim): generic output over a string or
   buffered stream. Escape arbitrary `openArray[char]` directly. Only validated
   plain `TextView` ranges bypass re-escaping. The writer holds the source while
@@ -22,13 +21,28 @@ in models. Import `sersir` to declare and use models.
   escapes. One 4096-byte refill buffer and the current scalar token; the scalar
   scanner validates each token. Memory scales with the largest token, nesting,
   current item and caller state, not just the buffer size. A whole `readJson`
-  result can of course occupy the entire input size. A single unbounded token
-  can do so too. Supply external input budgets as needed.
+  result can occupy the entire input size. A single unbounded token can do so too.
 
 The writer drains its buffer incrementally. A scalar number can exceed the
 4096-byte drain threshold by its formatted length. Underlying stream exceptions
 become `ioFailure`. No transactional rollback, automatic flush, asynchronous I/O
 or multi-document protocol.
+
+## Decode limits
+
+- `maxDepth` counts open objects and arrays up to a hard ceiling of 128.
+  `maxItems` caps each container and `maxTotalItems` caps the sum of all
+  counts. Each array element or object member costs one item. JSON bytes
+  use integer arrays, so item limits apply and `maxBinaryBytes` has no effect.
+- `maxStringBytes` counts decoded UTF-8 bytes per string, including keys
+  and skipped text. A stream may buffer up to six source bytes per decoded
+  byte plus quotes before checking the exact length.
+- `maxInputBytes` includes whitespace, delimiters and raw escapes. A stream
+  reads at most one byte past this limit to check for EOF. Earlier callback
+  effects survive failure. Use this limit to bound long numeric tokens too.
+- These limits bound wire input. Heap use also depends on models, codecs,
+  retained input and consumer state. See the [example](../README.md#bound-untrusted-input)
+  and [boundary tests](../tests/tlimits.nim).
 
 ## Reproduce the key comparison
 
