@@ -9,7 +9,7 @@ include boundary
 type
   Reader = object
     input: Stream
-    buf: string
+    buf, scratch: string
     limits: DecodeLimits
     pos, used, depth, remaining: int
     eof: bool
@@ -54,21 +54,21 @@ proc expect(d: var Reader; c: char; kind = invalidSyntax) {.raises: SerdeFailure
   if d.peek() != c: reject(kind, "expected " & $c)
   inc d.pos
 
-proc token(d: var Reader): string {.raises: SerdeFailure.} =
+proc token(d: var Reader) {.raises: SerdeFailure.} =
   # Only find scalar boundaries here. The in-memory scanner validates syntax,
   # numeric ranges, Unicode and escapes, including across chunk boundaries.
-  result = ""
+  d.scratch.setLen(0)
   if d.peek() == '"':
     inc d.pos
-    result.add '"'
+    d.scratch.add '"'
     var escaped = false
     while true:
       let c = d.raw()
       if c == '\0': reject(invalidSyntax, "unterminated string")
       # At most six source bytes per decoded byte. scanText checks the exact size.
-      if (escaped or c != '"') and (result.len - 1) div 6 >= d.limits.maxStringBytes:
+      if (escaped or c != '"') and (d.scratch.len - 1) div 6 >= d.limits.maxStringBytes:
         reject(outOfRange, "string byte limit exceeded")
-      result.add c
+      d.scratch.add c
       inc d.pos
       if escaped: escaped = false
       elif c == '"': break
@@ -77,13 +77,20 @@ proc token(d: var Reader): string {.raises: SerdeFailure.} =
     while true:
       let c = d.raw()
       if c in {'\0', ' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}: break
-      result.add c
+      d.scratch.add c
       inc d.pos
-    if result.len == 0: reject(wrongType, "expected scalar")
+    if d.scratch.len == 0: reject(wrongType, "expected scalar")
 
 proc scalar[T](d: var Reader; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
-  let text = d.token()
-  result = fromJson(text, T, d.limits)
+  d.token()
+  result = fromJson(d.scratch, T, d.limits)
+
+proc applyChars*[R](d: var Reader;
+    consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
+  # A plain token shares scratch only during the callback. Escapes need decoded storage.
+  d.token()
+  let view = fromJsonView(d.scratch, TextView, limits = d.limits)
+  result = consume(view.chars)
 
 proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} = d.scalar(bool)
 proc readString*(d: var Reader): string {.raises: SerdeFailure.} = d.scalar(string)
@@ -92,9 +99,15 @@ proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.} = d.scalar(uint64
 proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.untyped, raises: SerdeFailure.} = d.scalar(F)
 proc readPresence*(d: var Reader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
-  if not result and d.token() != "null": reject(invalidSyntax, "expected null")
-proc skipScalar(d: var Reader) {.raises: SerdeFailure.} = validateScalar(d.token(), d.limits)
-proc skipKey(d: var Reader) {.raises: SerdeFailure.} = discard d.readString()
+  if not result:
+    d.token()
+    if d.scratch != "null": reject(invalidSyntax, "expected null")
+proc skipScalar(d: var Reader) {.raises: SerdeFailure.} =
+  d.token()
+  validateScalar(d.scratch, d.limits)
+proc skipKey(d: var Reader) {.raises: SerdeFailure.} =
+  if d.peek() != '"': reject(wrongType, "expected string key")
+  d.skipScalar()
 proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
   if d.peek() != '\0': reject(trailingData, "expected end of input")
 
