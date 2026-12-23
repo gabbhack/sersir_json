@@ -188,4 +188,9 @@ beside this repository and run from the adapter root:
 export SERSIR=../sersir NIMONY=../nimony/bin/nimony
 "$SERSIR/tools/ci.sh" test .
 "$SERSIR/tools/ci.sh" bench .
+tests/pnak.sh
 ```
+
+`tests/pnak.sh` installs the adapter at the local Git `HEAD` in a fresh
+project. It fetches Sersir from GitHub, checks its revision against the
+core checkout and runs the record benchmark using only Pnak's paths.
