@@ -54,4 +54,7 @@ when not defined(sersirJsonOwnedKeys):
         if names[i].len == key.len and
             (key.len == 0 or cmpMem(addr key[0], readRawData(names[i]), key.len) == 0):
           return ByIndex(index: i)
+      var name = ""
+      name.add key
+      return ByName(name: move(name))
     result = matchField(key, names)

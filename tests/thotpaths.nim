@@ -99,3 +99,32 @@ let expected = must(toJson(floats))
 assert must(writeJson(floatStream, floats)) == expected.len and floatStream.data == expected
 let uintStream = newStringStream()
 assert must(writeJson(uintStream, high(uint64))) == 20 and uintStream.data == $high(uint64)
+
+# Leave one byte in the first block for the number. Checking only the final
+# contents would not catch a writer appending a whole number before draining.
+type Recorder = ref object of StreamObj
+  writes: seq[int]
+  bytes: string
+
+proc record(s: Stream; data: pointer; count: int) {.nimcall, raises, tags: [WriteIOEffect].} =
+  let outp: nil Recorder = Recorder(s)
+  if outp == nil: raise IOError
+  assert count > 0 and count <= 4096
+  outp.writes.add count
+  let first = outp.bytes.len
+  let dest = beginStore(outp.bytes, first + count, first)
+  if dest == nil: raise IOError
+  copyMem(dest, data, count)
+  endStore(outp.bytes)
+
+template checkBlocks(number: untyped) =
+  block:
+    let pair = (repeat("x", 4091), number)
+    let wire = must(toJson(pair))
+    let stream = Recorder(writeDataImpl: record)
+    assert must(writeJson(stream, pair)) == wire.len
+    assert stream.writes == @[4096, wire.len - 4096]
+    assert stream.bytes == wire
+
+checkBlocks(high(uint64))
+checkBlocks(-1.2345678901234567e-120)
