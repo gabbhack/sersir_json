@@ -4,15 +4,20 @@ Sersir defines value codecs, errors, derivation, borrowing and sequence traversa
 This package defines the JSON wire representation and transport. No JSON imports
 in models. Import `sersir` to declare and use models.
 
-- [text](../src/sersir_json/text.nim): scan runs using bounded, unaligned
-  word copies and byte masks. No alignment, padding or sentinel is required.
-  The scalar tail locates the first special byte; non-ASCII runs still go
-  through `validateUtf8`. Small key sets use length and byte comparisons;
-  larger ones fall back to `sersir/keys.matchField`.
+- [text](../src/sersir_json/text.nim): scan runs with bounded unaligned
+  loads. On amd64 use the first set bit of the SWAR mask; a borrow may flag
+  a later lane, never an earlier one. The C backend on amd64 uses SSE2 for
+  spans with at least 32 bytes remaining. `-d:sersirJsonNoSimd` keeps SWAR.
+  Neither path needs padding. Only high bytes before the delimiter trigger
+  `validateUtf8`. Other targets can locate the delimiter byte by byte.
 - [views](../src/sersir_json/views.nim): one reader for owned, retained and
-  borrowed reads. Known plain field names are matched directly from slices;
-  aliases map to one slot. Escaped names decode first. Unknown names, dynamic
-  table keys and fallback `nextField` can require owned strings.
+  borrowed reads. With schema plans, try the predicted ASCII name, including
+  quotes and colon, without advancing on a miss. Match other names via
+  `sersir/keys.plannedIndex` after unescaping. A projection or perfect hash
+  never replaces full equality. Older cores can still use `nextKnownField`.
+  Aliases map to the same slot. Strict and hook-enabled readers own unknown
+  names. Ordinary skips copy plain unknown names only for an error path;
+  escaped keys may require decoded storage.
 - [numbers](../src/sersir_json/numbers.nim): parse typed integers directly,
   checking the original length and digits for overflow. Short decimals with
   exactly representable operands round once in the target precision. Exponents
@@ -24,13 +29,18 @@ in models. Import `sersir` to declare and use models.
   buffered stream. For strings, reserve and fill a quoted run (including
   field separators) in one operation. Only validated plain `TextView` ranges
   bypass re-escaping. The writer holds the source while encoding a borrowed
-  document and checks span bounds.
+  document and checks span bounds. [keyliteral](../src/sersir_json/keyliteral.nim)
+  quotes static schema fields at compile time. Skip the leading comma when
+  the actual emitted index is zero. Invalid names fail only when emitted.
+  Dynamic maps and manually written keys still use normal quoting.
 - [io](../src/sersir_json/io.nim): a separate `std/streams` import. A blocking
   read returning zero means EOF. Short reads are allowed, even inside Unicode
   escapes. Read tokens in place from the 4096-byte refill buffer. Copy only
   tokens crossing a refill into reusable scratch. A `readChars` callback can
   inspect plain text directly in either buffer. Escapes need decoded storage.
-  Never retain a slice after the callback returns. Memory scales with the
+  Never retain a slice after the callback returns. To report errors when
+  skipping an unknown value, retain a COW owner, not a slice, across refills.
+  A refill can then detach the buffer. Memory scales with the
   largest token, nesting, current item and caller state, not just the buffer
   size. A whole `readJson` result can occupy the entire input size. A single
   unbounded token can do so too.
@@ -59,7 +69,7 @@ or multi-document protocol.
 ## Reproduce the key comparison
 
 `bench/run.sh` builds `bench/strings.nim` twice per release backend (C and native). `-d:sersirJsonOwnedKeys`
-disables only the optional `nextKnownField` capability, retaining the generic
+disables `nextPlannedField` and `nextKnownField`, retaining the generic
 string `case`. Both variants process the same four long keys (one alias), a
 long unescaped value and three scalar values. Seven batches of 10,000 calls;
 median time and total allocator calls. The benchmark-only memory module uses
@@ -92,3 +102,7 @@ For a before/after comparison, use the same `bench/` sources, Nimony revision,
 core and release flags with each adapter checkout. Alternate runs on the same
 CPU, check the per-case checksums and compare medians across processes. Times
 are machine-specific; the zero-allocation checks are not timing thresholds.
+
+[records](../bench/records.nim) exercises short keys, misses, ordered and
+reversed wide records, aliases, flattened models, escaping, conditional fields
+and large arrays. See [measurements and tradeoffs](performance.md).

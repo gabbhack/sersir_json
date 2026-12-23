@@ -1,0 +1,119 @@
+## The compact layout is a hint, never a different JSON grammar.
+import checkcalls, std/[assertions, streams, strutils]
+import sersir, sersir_json, sersir_json/io, sersir_json/text
+
+# Compare against a scalar oracle for every byte in every lane, including
+# false positives after a borrow and high bytes outside the selected run.
+proc checkRun(text: openArray[char]; first: int) {.noinline.} =
+  var expected = first
+  var high = false
+  while expected < text.len:
+    let c = text[expected]
+    if c < ' ' or c == '"' or c == '\\': break
+    if c >= '\x80': high = true
+    inc expected
+  var nonAscii = false
+  let stop = scanRun(text, first, nonAscii)
+  assert stop == expected and nonAscii == high
+
+for first in 0 .. 15:
+  for offset in 0 .. 32:
+    for value in 0 .. 255:
+      let s = repeat("a", first + offset) & $char(value) & "#] \"\x80" & repeat("x", 32)
+      for size in [offset + 1, offset + 5, offset + 37]:
+        checkRun(s.toOpenArray(0, first + size - 1), first)
+
+func zero(n: int): bool = n == 0
+var reported {.threadvar.}: string
+proc report(model, key: string) = reported = key
+
+type
+  Header = object
+    id {.aliases("old/~").}: int
+    title {.renamed("a\"b\\c\t\n\b\f\r\x1fλ").}: string
+  Item {.serde.} = object
+    first {.defaultValue: 0, skipSerializeIf(zero).}: int
+    header {.flatten.}: Header
+    ignored {.skipDeserializing.}: bool
+    last {.defaultValue: 0, skipSerializeIf(zero).}: int
+  Tiny {.serde.} = object
+    id: int
+    ok: bool
+  Strict {.serde(denyUnknownFields).} = object
+    id: int
+  Observed {.serde(onUnknownKeys(report)).} = object
+    id: int
+  Invalid {.serde.} = object
+    bad {.renamed("\x80"), skipSerializeIf(zero).}: int
+
+let item = Item(header: Header(id: 7, title: "Ada"))
+let compact = """{"id":7,"a\"b\\c\t\n\b\f\r\u001fλ":"Ada","ignored":false}"""
+assert must(toJson(item)) == compact
+assert must(toJson(Invalid())) == "{}"
+assert rejected(toJson(Invalid(bad: 1))).kind == invalidValue
+for first in [0, 1]:
+  for last in [0, 1]:
+    let x = Item(first: first, header: item.header, last: last)
+    let text = must(toJson(x))
+    let output = newStringStream()
+    assert must(writeJson(output, x)) == text.len and output.data == text
+    let back = must(fromJson(text, Item))
+    assert back.first == first and back.header.title == "Ada" and back.last == last
+    assert must(readJson(newStringStream(text), Item)).header.id == 7
+let alias = compact.replace("\"id\":7", "\"old\\u002f~\":7")
+assert must(toJson(must(fromJson(alias, Item)))) == compact
+let twice = compact.replace("\"id\":7", "\"id\":7,\"old/~\":2")
+assert rejected(fromJson(twice, Item)).path == "/old~1~0"
+assert rejected(readJson(newStringStream(twice), Item)).kind == duplicateField
+
+# Both slots are filled in the tiny perfect hash. A miss can never be
+# accepted, even when it hashes to a known candidate of the same length.
+for text in ["""{"id":7,"ok":true}""", """{ "ok":true, "id" : 7 }""",
+    """{"iD":0,"":false,"\u0069d":7,"ok":true}""", """{"id":7,"other":[],"ok":true}"""]:
+  assert must(fromJson(text, Tiny)).id == 7 and must(readJson(newStringStream(text), Tiny)).ok
+  assert must(fromJsonView(text, Tiny)).ok
+assert rejected(fromJson("""{"id":7,"ok":true,"id":1}""", Tiny)).kind == duplicateField
+let valid = """{"id":7,"ok":true}"""
+let exact = DecodeLimits(maxItems: 2, maxTotalItems: 2, maxStringBytes: 2)
+assert must(fromJson(valid, Tiny, exact)).ok
+for limits in [DecodeLimits(maxItems: 1), DecodeLimits(maxTotalItems: 1), DecodeLimits(maxStringBytes: 1)]:
+  assert rejected(fromJson(valid, Tiny, limits)).kind == outOfRange
+  assert rejected(readJson(newStringStream(valid), Tiny, limits)).kind == outOfRange
+
+# The key, colon or failing value can cross different refills. A lazy error
+# path must still use the original decoded key and escape it exactly once.
+for key in ["long-unknown-name/~", "escaped\\u002fname~", repeat("m", 5000) & "/~"]:
+  let decoded = key.replace("\\u002f", "/")
+  let path = "/" & decoded.replace("~", "~0").replace("/", "~1")
+  let start = "{\"" & key & "\""
+  let bad = start & ": [\"" & repeat("x", 5000) & "\",]}"
+  assert rejected(fromJson(bad, Tiny)).path == path
+  for n in [0, 1, 2, 20, 4094, 4095]:
+    let err = rejected(readJson(newStringStream(repeat(" ", n) & bad), Tiny))
+    assert err.kind == invalidSyntax and err.path == path
+  assert rejected(readJson(newStringStream(start & " 0}"), Tiny)).path == ""
+  let good = start & ":[1],\"id\":1}"
+  assert rejected(fromJson(good, Strict)).path == path
+  assert rejected(readJson(newStringStream(good), Strict)).path == path
+  assert must(fromJson(good, Observed)).id == 1 and reported == decoded
+  reported = ""
+  assert must(readJson(newStringStream(good), Observed)).id == 1 and reported == decoded
+  let small = DecodeLimits(maxTotalItems: 1)
+  assert rejected(fromJson(good, Tiny, small)).path == path
+  assert rejected(readJson(newStringStream(good), Tiny, small)).path == path
+
+# An internal tag is not in the payload's spelling table, but it is not an
+# ignorable unknown either. Keep checking for a repeated, even escaped tag.
+type Tagged {.serde(tag("type"), renameAll(CamelCase)).} = object
+  case
+  of Circle: radius: int
+  of Point: discard
+
+let duplicateTag = """{"type":"circle","radius":10,"other":[],"\u0074ype":"point"}"""
+assert rejected(fromJson(duplicateTag, Tagged)).kind == duplicateField
+assert rejected(readJson(newStringStream(duplicateTag), Tagged)).path == "/type"
+
+# Include every possible split of a predicted ASCII key, its colon and the
+# following value. A speculative comparison must not read stale refill bytes.
+for prefix in 4080 .. 4096:
+  assert must(readJson(newStringStream(repeat(" ", prefix) & valid), Tiny, exact)).id == 7
