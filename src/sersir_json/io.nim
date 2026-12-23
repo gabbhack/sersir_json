@@ -3,8 +3,10 @@ import std/streams
 import sersir
 export serialize, deserialize, diagnostic, SerdeError, SerdeFailure, DecodeLimits, DefaultDecodeLimits
 import sersir/series
-import sersir_json/[views, writer]
+import sersir_json/[views, writer, text]
 include boundary
+
+const chunk = 4096
 
 type
   Reader = object
@@ -13,38 +15,42 @@ type
     limits: DecodeLimits
     pos, used, depth, remaining: int
     eof: bool
+  Token = object
+    first: int  # -1 for scratch, otherwise the offset in the current refill
+    plain: bool # validated string with no escapes
   Output = object
     stream: Stream
-    text: string = ""
+    buf: array[chunk, char]
+    used: int = 0
+    number: string = "" # Reused float formatting scratch.
     sent: int = 0
-
-const chunk = 4096
 
 proc initReader(d: out Reader; input: Stream; limits: DecodeLimits) {.raises: SerdeFailure.} =
   limits.checkLimits()
   d = Reader(input: input, buf: newString(chunk), limits: limits, remaining: limits.maxInputBytes)
 
-proc raw(d: var Reader): char {.raises: SerdeFailure.} =
+proc refill(d: var Reader) {.raises: SerdeFailure.} =
+  if d.input.readDataStrImpl == nil and d.input.readDataImpl == nil:
+    reject(ioFailure, "stream does not support reads")
+  # At the exact limit, probe one byte to distinguish EOF from a longer message.
+  let request = max(1, min(chunk, d.remaining))
+  try:
+    d.used = d.input.readDataStr(d.buf, 0 .. request - 1)
+  except: reject(ioFailure, "stream read failed")
+  if d.used < 0 or d.used > request: reject(ioFailure, "invalid stream read length")
+  if d.used > d.remaining: reject(outOfRange, "input byte limit exceeded")
+  d.remaining -= d.used
+  d.pos = 0
+  if d.used == 0: d.eof = true
+
+proc raw(d: var Reader): char {.inline, raises: SerdeFailure.} =
   if d.pos == d.used:
+    if not d.eof: d.refill()
     if d.eof: return '\0'
-    if d.input.readDataStrImpl == nil and d.input.readDataImpl == nil:
-      reject(ioFailure, "stream does not support reads")
-    # At the exact limit, probe one byte to distinguish EOF from a longer message.
-    let request = max(1, min(chunk, d.remaining))
-    try:
-      d.used = d.input.readDataStr(d.buf, 0 .. request - 1)
-    except: reject(ioFailure, "stream read failed")
-    if d.used < 0 or d.used > request: reject(ioFailure, "invalid stream read length")
-    if d.used > d.remaining: reject(outOfRange, "input byte limit exceeded")
-    d.remaining -= d.used
-    d.pos = 0
-    if d.used == 0:
-      d.eof = true
-      return '\0'
   result = d.buf[d.pos]
   if result == '\0': reject(invalidSyntax, "raw NUL in JSON")
 
-proc peek(d: var Reader): char {.raises: SerdeFailure.} =
+proc peek(d: var Reader): char {.inline, raises: SerdeFailure.} =
   while true:
     result = d.raw()
     if result notin {' ', '\t', '\r', '\n'}: break
@@ -54,57 +60,105 @@ proc expect(d: var Reader; c: char; kind = invalidSyntax) {.raises: SerdeFailure
   if d.peek() != c: reject(kind, "expected " & $c)
   inc d.pos
 
-proc token(d: var Reader) {.raises: SerdeFailure.} =
-  # Only find scalar boundaries here. The in-memory scanner validates syntax,
-  # numeric ranges, Unicode and escapes, including across chunk boundaries.
-  d.scratch.setLen(0)
-  if d.peek() == '"':
-    inc d.pos
-    d.scratch.add '"'
-    var escaped = false
-    while true:
-      let c = d.raw()
-      if c == '\0': reject(invalidSyntax, "unterminated string")
-      # At most six source bytes per decoded byte. scanText checks the exact size.
-      if (escaped or c != '"') and (d.scratch.len - 1) div 6 >= d.limits.maxStringBytes:
-        reject(outOfRange, "string byte limit exceeded")
-      d.scratch.add c
-      inc d.pos
-      if escaped: escaped = false
-      elif c == '"': break
-      elif c == '\\': escaped = true
-  else:
-    while true:
-      let c = d.raw()
-      if c in {'\0', ' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}: break
-      d.scratch.add c
-      inc d.pos
-    if d.scratch.len == 0: reject(wrongType, "expected scalar")
+func bytes(d {.byref.}: Reader; token: Token): openArray[char] {.readonlyView.} =
+  if token.first < 0: result = d.scratch.toOpenArray(0, d.scratch.len - 1)
+  else: result = d.buf.toOpenArray(token.first, d.pos - 1)
+
+proc token(d: var Reader): Token {.raises: SerdeFailure.} =
+  # Scan in place while the token fits. On a short read, spill whole spans
+  # and carry the escape state across refills. No slice survives a refill.
+  let quoted = d.peek() == '"'
+  var first = d.pos
+  result = Token(first: first, plain: quoted)
+  if quoted: inc d.pos
+  var escaped = false
+  var nonAscii = false
+  while true:
+    block:
+      let buf = d.buf.toOpenArray(0, d.used - 1)
+      var done = false
+      var i = d.pos
+      if quoted:
+        while i < buf.len:
+          if escaped:
+            if buf[i] == '\0': reject(invalidSyntax, "raw NUL in JSON")
+            escaped = false
+            inc i
+          else:
+            var high = false
+            i = scanRun(buf, i, high)
+            nonAscii = nonAscii or high
+            if i == buf.len: break
+            let c = buf[i]
+            inc i
+            if c == '"':
+              done = true
+              break
+            if c < ' ': reject(invalidSyntax, "unescaped control character")
+            result.plain = false
+            escaped = true
+        # At most six source bytes per decoded byte. Enforce the bound before
+        # growing scratch, and leave the exact escape count to scanText.
+        let prefix = if result.first < 0: d.scratch.len else: 0
+        let len = prefix + (i - first) - 1 - ord(done)
+        if (result.plain and len > d.limits.maxStringBytes) or
+            (len > 0 and (len - 1) div 6 >= d.limits.maxStringBytes):
+          reject(outOfRange, "string byte limit exceeded")
+      else:
+        while i < buf.len:
+          let c = buf[i]
+          if c in {' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}:
+            done = true
+            break
+          if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
+          inc i
+        if i == first and result.first >= 0: reject(wrongType, "expected scalar")
+      d.pos = i
+      if done and result.first >= 0: break
+      if result.first >= 0:
+        d.scratch.setLen(0)
+        result.first = -1
+      if i > first: d.scratch.add buf.toOpenArray(first, i - 1)
+      if done: break
+    d.refill()
+    if d.eof:
+      if quoted: reject(invalidSyntax, "unterminated string")
+      break
+    first = 0
+  if result.plain and nonAscii: checkUtf8(d.bytes(result))
 
 proc scalar[T](d: var Reader; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
-  d.token()
-  result = fromJson(d.scratch, T, d.limits)
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), T, d.limits)
 
 proc applyChars*[R](d: var Reader;
     consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
-  # A plain token shares scratch only during the callback. Escapes need decoded storage.
-  d.token()
-  let view = fromJsonView(d.scratch, TextView, limits = d.limits)
-  result = consume(view.chars)
+  let tok = d.token()
+  let input = d.bytes(tok)
+  if tok.plain: return consume(input.toOpenArray(1, input.len - 2))
+  let decoded = fromJson(input, string, d.limits)
+  result = consume(decoded)
+
+proc readString*(d: var Reader): string {.raises: SerdeFailure.} =
+  let tok = d.token()
+  let input = d.bytes(tok)
+  if not tok.plain: return fromJson(input, string, d.limits)
+  result = ""
+  result.add input.toOpenArray(1, input.len - 2)
 
 proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} = d.scalar(bool)
-proc readString*(d: var Reader): string {.raises: SerdeFailure.} = d.scalar(string)
 proc readInt*(d: var Reader): int64 {.raises: SerdeFailure.} = d.scalar(int64)
 proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.} = d.scalar(uint64)
 proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.untyped, raises: SerdeFailure.} = d.scalar(F)
 proc readPresence*(d: var Reader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
   if not result:
-    d.token()
-    if d.scratch != "null": reject(invalidSyntax, "expected null")
+    let tok = d.token()
+    let word = d.bytes(tok)
+    if word.len != 4 or cmpMem(addr word[0], readRawData("null"), 4) != 0: reject(invalidSyntax, "expected null")
 proc skipScalar(d: var Reader) {.raises: SerdeFailure.} =
-  d.token()
-  validateScalar(d.scratch, d.limits)
+  let tok = d.token()
+  if not tok.plain: validateScalar(d.bytes(tok), d.limits)
 proc skipKey(d: var Reader) {.raises: SerdeFailure.} =
   if d.peek() != '"': reject(wrongType, "expected string key")
   d.skipScalar()
@@ -112,6 +166,16 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
   if d.peek() != '\0': reject(trailingData, "expected end of input")
 
 include framing
+
+when not defined(sersirJsonOwnedKeys):
+  proc nextKnownField*(d: var Reader; index: int; names: openArray[string]): FieldKey {.raises: SerdeFailure.} =
+    if not d.more(index, '}'): return NoField()
+    block:
+      let tok = d.token()
+      let input = d.bytes(tok)
+      if tok.plain: result = lookup(input.toOpenArray(1, input.len - 2), names)
+      else: result = lookup(fromJson(input, string, d.limits), names)
+    d.expect(':')
 
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
     limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
@@ -131,29 +195,34 @@ proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T];
   result = n
 
 proc drain(b: var Output) {.raises: SerdeFailure.} =
-  if b.text.len == 0: return
+  if b.used == 0: return
   if b.stream.writeDataImpl == nil: reject(ioFailure, "stream does not support writes")
-  try: b.stream.write(b.text)
+  try: b.stream.writeData(addr b.buf[0], b.used)
   except: reject(ioFailure, "stream write failed")
-  b.sent += b.text.len
-  b.text.setLen(0)
+  b.sent += b.used
+  b.used = 0
 
-proc add*(b: var Output; c: char) {.raises: SerdeFailure.} =
-  b.text.add c
-  if b.text.len >= chunk: b.drain()
+proc add*(b: var Output; c: char) {.inline, raises: SerdeFailure.} =
+  b.buf[b.used] = c
+  inc b.used
+  if b.used == chunk: b.drain()
 proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
   var first = 0
   while first < text.len:
-    let count = min(chunk - b.text.len, text.len - first)
-    b.text.add text.toOpenArray(first, first + count - 1)
+    let count = min(chunk - b.used, text.len - first)
+    copyMem(addr b.buf[b.used], addr text[first], count)
+    b.used += count
     first += count
-    if b.text.len >= chunk: b.drain()
+    if b.used == chunk: b.drain()
 proc addInt*[I: int64|uint64](b: var Output; n: I) {.untyped, raises: SerdeFailure.} =
-  b.text.addInt n
-  if b.text.len >= chunk: b.drain()
+  var buf {.noinit.}: NumBuffer
+  b.add(buf.formatInto(n))
 proc addFloat*[F: SomeFloat](b: var Output; n: F) {.untyped, raises: SerdeFailure.} =
-  b.text.addFloat n
-  if b.text.len >= chunk: b.drain()
+  b.number.setLen(0)
+  b.number.addFloat n
+  # Snapshot the COW string before taking a mutable reference to b.
+  let digits = b.number
+  b.add(digits)
 
 proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
   s.buf.drain()

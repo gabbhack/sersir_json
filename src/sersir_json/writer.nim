@@ -1,5 +1,5 @@
 ## Text output for one message.
-import std/unicode
+import sersir_json/text
 import sersir
 include boundary
 
@@ -28,32 +28,95 @@ proc writeFloat*[B; F: SomeFloat](s: var JsonWriter[B]; x: F) {.untyped, raises:
   s.pendingSome = false
   s.buf.addFloat x
 
-proc writeChars*[B](s: var JsonWriter[B]; text: openArray[char]) {.untyped, raises: SerdeFailure.} =
-  # Append directly to the destination. An arbitrary slice may need escaping.
-  if validateUtf8(text) != -1: reject(invalidValue, "invalid UTF-8")
-  s.pendingSome = false
-  s.buf.add '"'
-  var start = 0
-  for i in 0 ..< text.len:
+func escapeCode(c: char): char {.inline.} =
+  case c
+  of '"', '\\': result = c
+  of '\n': result = 'n'
+  of '\r': result = 'r'
+  of '\t': result = 't'
+  of '\b': result = 'b'
+  of '\f': result = 'f'
+  else: result = 'u' # Other control characters.
+
+iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
+  # Don't re-enter the word scanner after every consecutive escape.
+  var i = first
+  while i < text.len:
+    yield i
+    inc i
+    let run = i
+    while i < text.len:
+      let c = text[i]
+      if c < ' ' or c == '"' or c == '\\': break
+      if c >= '\x80': nonAscii = true
+      inc i
+      if i - run == 8:
+        var high = false
+        i = scanRun(text, i, high)
+        nonAscii = nonAscii or high
+        break
+
+proc appendQuoted[B](buf: var B; text: openArray[char]; first: int; comma, colon: bool; high = false) {.untyped,
+    raises: SerdeFailure.} =
+  # `first` is the first byte requiring escaping, or text.len. For a string
+  # destination reserve once, including punctuation, and fill the new tail.
+  when B is string:
+    var size = text.len + 2 + ord(comma) + ord(colon)
+    var nonAscii = high
+    for i in escapes(text, first, nonAscii):
+      case escapeCode(text[i])
+      of 'u': size += 5
+      else: inc size
+      if size > MaxContainerLen: reject(outOfRange, "JSON string too long")
+    if nonAscii: checkUtf8(text)
+    let start = buf.len
+    if size > MaxContainerLen - start: reject(outOfRange, "JSON document too long")
+    let dst = beginStore(buf, start + size, start)
+    if dst == nil: reject(outOfRange, "cannot grow JSON buffer")
+    var pos = 0
+  else:
+    if high or first < text.len: checkUtf8(text)
+  template put(c: char) =
+    when B is string:
+      dst[pos] = c
+      inc pos
+    else: buf.add c
+  template copyRun(a, b: int) =
+    if b > a:
+      when B is string:
+        copyMem(addr dst[pos], addr text[a], b - a)
+        pos += b - a
+      else: buf.add text.toOpenArray(a, b - 1)
+  if comma: put(',')
+  put('"')
+  var run = 0
+  var unused = false
+  for i in escapes(text, first, unused):
     let c = text[i]
-    if c >= ' ' and c != '"' and c != '\\': continue
-    if i > start: s.buf.add text.toOpenArray(start, i-1)
-    case c
-    of '"': s.buf.add "\\\""
-    of '\\': s.buf.add "\\\\"
-    of '\n': s.buf.add "\\n"
-    of '\r': s.buf.add "\\r"
-    of '\t': s.buf.add "\\t"
-    of '\b': s.buf.add "\\b"
-    of '\f': s.buf.add "\\f"
-    else:
+    let code = escapeCode(c)
+    copyRun(run, i)
+    put('\\')
+    put(code)
+    if code == 'u':
       const digits = "0123456789abcdef"
-      s.buf.add "\\u00"
-      s.buf.add digits[ord(c) shr 4]
-      s.buf.add digits[ord(c) and 15]
-    start = i + 1
-  if start < text.len: s.buf.add text.toOpenArray(start, text.len-1)
-  s.buf.add '"'
+      put('0')
+      put('0')
+      put(digits[ord(c) shr 4])
+      put(digits[ord(c) and 15])
+    run = i + 1
+  copyRun(run, text.len)
+  put('"')
+  if colon: put(':')
+  when B is string: endStore(buf)
+
+proc quoted[B](s: var JsonWriter[B]; text: openArray[char]; comma, colon: bool) {.untyped, raises: SerdeFailure.} =
+  var nonAscii = false
+  let first = scanRun(text, 0, nonAscii)
+  s.pendingSome = false
+  appendQuoted(s.buf, text, first, comma, colon, nonAscii)
+
+proc writeChars*[B](s: var JsonWriter[B]; text: openArray[char]) {.untyped, raises: SerdeFailure.} =
+  s.quoted(text, false, false)
 
 proc writeString*[B](s: var JsonWriter[B]; x: string) {.untyped, raises: SerdeFailure.} =
   s.writeChars(x)
@@ -68,17 +131,23 @@ proc serialize*[B](s: var JsonWriter[B]; part: TextSpan) {.untyped, raises: Serd
 proc writePlainText*[B](s: var JsonWriter[B]; text: openArray[char]) {.untyped, raises: SerdeFailure.} =
   ## Optional fast path for validated, unescaped TextView bytes.
   s.pendingSome = false
-  s.buf.add '"'
-  s.buf.add text
-  s.buf.add '"'
+  appendQuoted(s.buf, text, text.len, false, false)
 
 proc writePresence*[B](s: var JsonWriter[B]; present: bool) {.untyped, raises: SerdeFailure.} =
   if present: s.pendingSome = true
   elif s.pendingSome: reject(unsupportedValue, "some(none) is ambiguous in JSON")
   else: s.buf.add "null"
 
+proc reserveRoot(buf: var string; count, perItem: int) {.inline.} =
+  # Only seed a top-level container that normally exceeds inline capacity.
+  # Cap estimates to avoid large speculative allocations and keep reused buffers.
+  if buf.len == 0 and buf.capacity == capacity(""):
+    buf = newStringOfCap(min(count, 4096 div perItem) * perItem)
+
 proc beginSeq*[B](s: var JsonWriter[B]; count: int) {.untyped, raises: SerdeFailure.} =
   s.pendingSome = false
+  when B is string:
+    if count >= 8: reserveRoot(s.buf, count, 8)
   s.buf.add '['
 proc writeElement*[B](s: var JsonWriter[B]; index: int) {.untyped, raises: SerdeFailure.} =
   if index != 0: s.buf.add ','
@@ -86,11 +155,11 @@ proc endSeq*[B](s: var JsonWriter[B]) {.untyped, raises: SerdeFailure.} = s.buf.
 
 proc beginRecord*[B](s: var JsonWriter[B]; count: int) {.untyped, raises: SerdeFailure.} =
   s.pendingSome = false
+  when B is string:
+    if count >= 3: reserveRoot(s.buf, count, 32)
   s.buf.add '{'
 proc writeField*[B](s: var JsonWriter[B]; index: int; name: string) {.untyped, raises: SerdeFailure.} =
-  s.writeElement(index)
-  s.writeString(name)
-  s.buf.add ':'
+  s.quoted(name, index != 0, true)
 proc endRecord*[B](s: var JsonWriter[B]) {.untyped, raises: SerdeFailure.} = s.buf.add '}'
 proc namedFields*[B](s: JsonWriter[B]) = discard
 
