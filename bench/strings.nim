@@ -23,13 +23,21 @@ proc readBorrowed(): int =
     let d = fromJsonBorrowed(wire, Row[TextSpan])
     result = d[d.value.name].len + int(d.value.id) + d.value.quantity + ord(d.value.active)
   except SerdeFailure as failure: panic diagnostic(failure).message
+const sample = Row[string](id: 7, name: "a-long-label-not-an-inline-string", active: true, quantity: 3)
+var output {.threadvar.}: string
 proc write(): int =
   try:
-    let buf = toJson(Row[string](id: 7, name: "a-long-label-not-an-inline-string", active: true, quantity: 3))
-    result = buf.len
+    result = toJson(sample).len
+  except SerdeFailure as failure: panic diagnostic(failure).message
+proc writeReused(): int =
+  try:
+    toJsonInto(output, sample)
+    result = output.len
   except SerdeFailure as failure: panic diagnostic(failure).message
 if readOwned() != readBorrowed() or readOwned() != readRetained(): panic "different values"
+if write() != writeReused(): panic "different output lengths"
 measure("owned", 10000, readOwned)
 measure("retained", 10000, readRetained)
 measure("borrowed", 10000, readBorrowed, noAlloc = not defined(sersirJsonOwnedKeys))
 measure("write", 10000, write)
+measure("write-reused", 10000, writeReused, noAlloc = true)
