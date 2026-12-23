@@ -1,3 +1,9 @@
+# Unreleased
+
+- Speed up JSON text scanning, field matching, numeric reads and quoting.
+  Stream readers borrow contiguous tokens and stream writers drain fixed-size
+  blocks. Add release benchmarks and boundary tests for both backends.
+
 # 1.0.0-rc
 
 - Add an MIT license and a Pnak manifest that pulls in Sersir.
