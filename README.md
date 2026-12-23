@@ -1,10 +1,6 @@
 # sersir_json
 
-> [!WARNING]
-> This is an experimental library for testing ideas in Nimony.
-> It is under active development and **not production-ready**.
-
-JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.5, Protocol 2). No DOM. `import sersir_json`
+JSON adapter for Sersir on **Nimony 0.6.5** (Protocol 2). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
 
 Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
@@ -14,7 +10,7 @@ The adapter does not export the error kind names. For comparisons like
 (or `import sersir` for models). The adapter checks Protocol 2 at import.
 
 Use the [pinned core](.github/workflows/ci.yml) and Nimony `e5cbbd77`.
-See the [migration guide](https://github.com/gabbhack/sersir/blob/6e57d4108f51612e12eac086d483b261dfa27037/docs/migration.md).
+See the [migration guide](https://github.com/gabbhack/sersir/blob/7b59be1533e29b1740c90181151a47c4baa5b8dc/docs/migration.md).
 
 ## Build
 
@@ -68,6 +64,25 @@ stable, keep the document by value and never mix spans from different documents.
 Do not store raw slices behind a `seq` or `ref`. See Nimony [#3575](https://github.com/nim-lang/nimony/issues/3575)
 and [#3576](https://github.com/nim-lang/nimony/issues/3576).
 
+## Reuse output storage
+
+```nim
+import std/assertions
+import sersir_json
+
+var output = newStringOfCap(128)
+try:
+  for n in 1..3:
+    toJsonInto(output, n)
+    assert output == toJson(n)
+except SerdeFailure as failure: panic diagnostic(failure).message
+```
+
+`toJsonInto(output, value)` replaces the contents of a separate mutable
+buffer. Pass the whole document for borrowed input. Keep the output distinct
+from the model and its source. Consume each message before the next write.
+A `SerdeFailure` leaves the output empty and reusable. Capacity can change.
+
 ## Bound untrusted input
 
 Pass `limits` to any reader, including `readJsonArray`, `borrowJsonString` and
@@ -93,7 +108,7 @@ See [accounting and stream behavior](docs/architecture.md#decode-limits).
 
 ## Project a record
 
-The [core generator](https://github.com/gabbhack/sersir/blob/1ff8e976861456cf93f5abd020628ce30aa66cc2/docs/annotations.md#transparent-wrappers-and-flat-records)
+The [core generator](https://github.com/gabbhack/sersir/blob/7b59be1533e29b1740c90181151a47c4baa5b8dc/docs/annotations.md#transparent-wrappers-and-flat-records)
 exposes `id` directly. Neither `header` nor `value` adds a key, path
 segment or level of nesting. Borrowed fields still point into the input.
 
@@ -156,7 +171,7 @@ One value, no comments, trailing commas or extra input. Reject invalid Unicode,
 non-finite floats and integer overflow. Bytes are arrays of integers, tuples
 are arrays, ordinal enum values are strings. `Table[string,T]` needs
 `import sersir/maps`. `none` is `null`; `some(none)` cannot be distinguished
-and is rejected on write. Native sums use exactly one external tag. See
+and is rejected on write. Native sums use an external tag by default. See
 [nested models](docs/models.md).
 
 `diagnostic(failure).path` is an RFC 6901 pointer, e.g. `/0/scores/1`. Error kind may differ

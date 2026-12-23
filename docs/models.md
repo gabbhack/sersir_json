@@ -31,9 +31,11 @@ try:
 except SerdeFailure as e: panic diagnostic(e).message
 ```
 
-A native sum uses exactly one external tag. Unrecognized or additional tags
+The default native sum uses exactly one external tag. Unrecognized or additional tags
 fail, even when the payload permits unknown fields. Empty constructors use
-an empty object. Ordinary `case kind: ...` objects keep the tag in the object;
+an empty object. Use [an internal, adjacent or untagged layout](https://github.com/gabbhack/sersir/blob/7b59be1533e29b1740c90181151a47c4baa5b8dc/docs/models.md#choose-a-named-sum-layout)
+for a different wire schema. Internal and adjacent tags must come first.
+Ordinary `case kind: ...` objects keep the tag in the object;
 the tag can follow its payload. `untagged` infers the branch from keys.
 
 Both `{.serde.}` and `deriveSerde` support field aliases, defaults, directional
