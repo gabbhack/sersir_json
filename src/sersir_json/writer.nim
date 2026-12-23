@@ -28,15 +28,7 @@ proc writeFloat*[B; F: SomeFloat](s: var JsonWriter[B]; x: F) {.untyped, raises:
   s.pendingSome = false
   s.buf.addFloat x
 
-func escapeCode(c: char): char {.inline.} =
-  case c
-  of '"', '\\': result = c
-  of '\n': result = 'n'
-  of '\r': result = 'r'
-  of '\t': result = 't'
-  of '\b': result = 'b'
-  of '\f': result = 'f'
-  else: result = 'u' # Other control characters.
+include escapechars
 
 iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
   # Don't re-enter the word scanner after every consecutive escape.
@@ -98,7 +90,6 @@ proc appendQuoted[B](buf: var B; text: openArray[char]; first: int; comma, colon
     put('\\')
     put(code)
     if code == 'u':
-      const digits = "0123456789abcdef"
       put('0')
       put('0')
       put(digits[ord(c) shr 4])
@@ -160,6 +151,27 @@ proc beginRecord*[B](s: var JsonWriter[B]; count: int) {.untyped, raises: SerdeF
   s.buf.add '{'
 proc writeField*[B](s: var JsonWriter[B]; index: int; name: string) {.untyped, raises: SerdeFailure.} =
   s.quoted(name, index != 0, true)
+
+template keyLiteral(name: static[string]): string {.plugin: "keyliteral".}
+
+proc appendKey[B](s: var JsonWriter[B]; index: int; fragment: string) {.untyped, raises: SerdeFailure.} =
+  if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
+  s.pendingSome = false
+  let first = ord(index == 0)
+  when B is string:
+    let start = s.buf.len
+    let size = fragment.len - first
+    if size > MaxContainerLen - start: reject(outOfRange, "JSON document too long")
+    let dest = beginStore(s.buf, start + size, start)
+    if dest == nil: reject(outOfRange, "cannot grow JSON buffer")
+    copyMem(dest, readRawData(fragment, first), size)
+    endStore(s.buf)
+  else: s.buf.add fragment.toOpenArray(first, fragment.len - 1)
+
+template writeStaticField*[B](s: var JsonWriter[B]; index: int; name: static[string]) {.untyped.} =
+  ## Prequote a schema literal, omitting the comma only at runtime index zero.
+  appendKey(s, index, keyLiteral(name))
+
 proc endRecord*[B](s: var JsonWriter[B]) {.untyped, raises: SerdeFailure.} = s.buf.add '}'
 proc namedFields*[B](s: JsonWriter[B]) = discard
 

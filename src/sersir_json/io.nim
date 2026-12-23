@@ -177,6 +177,35 @@ when not defined(sersirJsonOwnedKeys):
       else: result = lookup(fromJson(input, string, d.limits), names)
     d.expect(':')
 
+  when declared(plannedIndex):
+    proc nextPlannedField*(d: var Reader; index: int; names: openArray[string]; expected: int; plan: openArray[int];
+        canSkip: bool; unknown: var string): int {.raises: SerdeFailure.} =
+      if not d.more(index, '}'): return PlanEnd
+      result = expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected)
+      if result >= 0: return
+      let tok = d.token()
+      var decoded = ""
+      block:
+        let input = d.bytes(tok)
+        if tok.plain: result = plannedIndex(input.toOpenArray(1, input.len - 2), names, plan)
+        else:
+          decoded = fromJson(input, string, d.limits)
+          result = plannedIndex(decoded, names, plan)
+      if result >= 0:
+        d.expect(':')
+        return
+      # Retain a COW owner, never a slice across a possible refill. For a
+      # successful skip within one block this creates no string allocation.
+      let owner = if not tok.plain: move(decoded) elif tok.first < 0: d.scratch else: d.buf
+      let first = if tok.plain: max(0, tok.first) + 1 else: 0
+      let last = if not tok.plain: owner.len - 1 elif tok.first < 0: owner.len - 2 else: d.pos - 2
+      d.expect(':')
+      if canSkip:
+        atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()
+        return PlanSkipped
+      unknown = ownedKey(owner.toOpenArray(first, last))
+      result = PlanUnknown
+
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
     limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
   ## Read through EOF. No TextSpan or references into the refill buffer.
