@@ -14,7 +14,7 @@ The adapter does not export the error kind names. For comparisons like
 (or `import sersir` for models). The adapter checks Protocol 2 at import.
 
 Use the [pinned core](.github/workflows/ci.yml) and Nimony `e5cbbd77`.
-See the [migration guide](https://github.com/gabbhack/sersir/blob/04bd9c8718e2cd415cfd23434e9f70331131fe33/docs/migration.md).
+See the [migration guide](https://github.com/gabbhack/sersir/blob/6e57d4108f51612e12eac086d483b261dfa27037/docs/migration.md).
 
 ## Build
 
