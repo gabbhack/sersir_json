@@ -1,3 +1,15 @@
+# 0.4c (unreleased) · Record layouts
+
+- Verify core `transparent` and `flatten` with independent wire fixtures,
+  malformed input, diagnostic paths and zero-copy spans. No adapter API or
+  protocol change.
+- Test recursive transparent options in owned, retained, borrowed and
+  streaming JSON.
+  Accept null and reject a non-null token with `unsupportedValue`, even
+  with unrelated `consumesPresence` overloads in scope.
+- Cover inherited recursive wrappers and flattened value records with
+  `ref object` bases.
+
 # 0.4b (unreleased) · Protocol 2
 
 - **Breaking:** `fromJson`, `fromJsonView`, `fromJsonBorrowed`, `toJson` and all
