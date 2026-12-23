@@ -1,29 +1,25 @@
 # sersir_json
 
+**[1.0.0-rc](sersir_json.nimble)** · [MIT](LICENSE)
+
 JSON adapter for Sersir on **Nimony 0.6.5** (Protocol 2). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
 
-Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
-or catch it and call `diagnostic(failure)` for an owned kind, message and path.
-The adapter does not export the error kind names. For comparisons like
-`diagnostic(failure).kind == trailingData`, also `import sersir/protocol`
-(or `import sersir` for models). The adapter checks Protocol 2 at import.
+## Install
 
-Use the [pinned core](.github/workflows/ci.yml) and Nimony `e5cbbd77`.
-See the [migration guide](https://github.com/gabbhack/sersir/blob/7b59be1533e29b1740c90181151a47c4baa5b8dc/docs/migration.md).
-
-## Build
-
-Use two independent checkouts. Point `SERSIR` at the core **root** (default
-`../sersir`). Applications only need the two `src` directories. No vendored core,
-package manager, global compiler flags or network access at build time.
+With Nimony 0.6.5 (`e5cbbd77`), run in a new project directory:
 
 ```sh
-export SERSIR=../sersir NIMONY=../nimony/bin/nimony
-"$NIMONY" c -r --path:src --path:"$SERSIR/src" example.nim
-"$SERSIR/tools/ci.sh" test .
-bench/run.sh
+echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
+pnak fetch
 ```
+
+[Pnak](https://nimony.org/tools.html#pnak) fetches both `sersir_json` and the
+[Sersir core](https://github.com/gabbhack/sersir) together. In an existing
+project, add the dependency to its `.nimble` file instead. Refresh an existing
+`pnak.nif` with `pnak pin` before `pnak fetch`.
+
+Save the first example as `example.nim` and run `nimony c -r example.nim`.
 
 ## Define once, choose ownership at the call site
 
@@ -63,6 +59,12 @@ inline strings. Retaining one field may retain the entire input. No extra
 stable, keep the document by value and never mix spans from different documents.
 Do not store raw slices behind a `seq` or `ref`. See Nimony [#3575](https://github.com/nim-lang/nimony/issues/3575)
 and [#3576](https://github.com/nim-lang/nimony/issues/3576).
+
+Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
+or catch it and call `diagnostic(failure)` for an owned kind, message and path.
+The adapter does not export the error kind names. For comparisons like
+`diagnostic(failure).kind == trailingData`, also `import sersir/protocol`
+(or `import sersir` for models). The adapter checks Protocol 2 at import.
 
 ## Reuse output storage
 
@@ -176,3 +178,14 @@ and is rejected on write. Native sums use an external tag by default. See
 
 `diagnostic(failure).path` is an RFC 6901 pointer, e.g. `/0/scores/1`. Error kind may differ
 between malformed and mistyped values. This is not a canonical encoder.
+
+## Verify
+
+For development, check out the [pinned core](.github/workflows/ci.yml)
+beside this repository and run from the adapter root:
+
+```sh
+export SERSIR=../sersir NIMONY=../nimony/bin/nimony
+"$SERSIR/tools/ci.sh" test .
+"$SERSIR/tools/ci.sh" bench .
+```
