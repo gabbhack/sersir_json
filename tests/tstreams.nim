@@ -48,6 +48,28 @@ assert one.name == "λ🌍" and one.weight == 12.5'f32 and one.id == 12
 let bad = rejected(readJson(oneByte("""[{"name":"\uD800"}]"""), seq[Entry]))
 assert bad.path == "/0/name" and bad.kind == invalidSyntax
 
+# Compare addresses only. The callback never retains a slice of the token.
+type Probe = object
+  address: uint
+  count: int
+  first: char
+proc inspect(chars: openArray[char]): Probe {.raises: SerdeFailure.} =
+  if chars.len == 0: reject(invalidValue, "empty text")
+  result = Probe(address: cast[uint](addr chars[0]), count: chars.len, first: chars[0])
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Probe]): Probe {.untyped, raises: SerdeFailure.} =
+  when not compiles(d.applyChars(inspect)): {.error: "expected scoped stream text".}
+  result = d.readChars(inspect)
+let consecutive = "[\"" & repeat("a", 5000) & "\",\"" & repeat("b", 5000) & "\"]"
+let probes = must(readJson(newStringStream(consecutive), seq[Probe]))
+assert probes[0].count == 5000 and probes[0].first == 'a' and probes[1].first == 'b'
+assert probes[0].address == probes[1].address
+let decoded = must(readJson(oneByte("""["\u0061\uD83C\uDF0D","x"]"""), seq[Probe]))
+assert decoded[0].count == 5 and decoded[0].first == 'a' and decoded[1].count == 1
+let empty = rejected(readJson(oneByte("""["ok",""]"""), seq[Probe]))
+assert empty.kind == invalidValue and empty.path == "/1"
+let capped = rejected(readJson(oneByte("""["\u03bb"]"""), seq[Probe], DecodeLimits(maxStringBytes: 1)))
+assert capped.kind == outOfRange and capped.path == "/0"
+
 proc sum(n: var int; item: sink int) {.raises: SerdeFailure.} =
   if item == 9: reject(invalidValue, "nine")
   n += item
