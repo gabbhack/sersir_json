@@ -4,7 +4,7 @@
 > This is an experimental library for testing ideas in Nimony.
 > It is under active development and **not production-ready**.
 
-JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.4b, Protocol 2). No DOM. `import sersir_json`
+JSON adapter for Sersir on **Nimony 0.6.5** (Sersir 0.4c, Protocol 2). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
 
 Message and stream calls return values directly. Propagate `{.raises: SerdeFailure.}`
@@ -67,6 +67,30 @@ inline strings. Retaining one field may retain the entire input. No extra
 stable, keep the document by value and never mix spans from different documents.
 Do not store raw slices behind a `seq` or `ref`. See Nimony [#3575](https://github.com/nim-lang/nimony/issues/3575)
 and [#3576](https://github.com/nim-lang/nimony/issues/3576).
+
+## Project a record
+
+The [core generator](https://github.com/gabbhack/sersir/blob/bdc9f03c8ad252dc7afbcce15b513cad9f04256b/docs/annotations.md#transparent-wrappers-and-flat-records)
+exposes `id` directly. Neither `header` nor `value` adds a key, path
+segment or level of nesting. Borrowed fields still point into the input.
+
+```nim
+import sersir, sersir_json, std/assertions
+type
+  Id {.serde(transparent).} = object
+    value: int
+  Header = object
+    id: Id
+  Row {.serde.} = object
+    header {.flatten.}: Header
+let row = Row(header: Header(id: Id(value: 7)))
+try:
+  let wire = """{"id":7}"""
+  assert toJson(row) == wire
+  assert fromJson(wire, Row).header.id.value == 7
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
+```
 
 ## Blocking streams
 

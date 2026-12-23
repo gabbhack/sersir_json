@@ -1,3 +1,9 @@
+# 0.4c (unreleased) · Record layouts
+
+- Verify core `transparent` and `flatten` with independent wire fixtures,
+  malformed input, diagnostic paths and zero-copy spans. No adapter API or
+  protocol change.
+
 # 0.4b (unreleased) · Protocol 2
 
 - **Breaking:** `fromJson`, `fromJsonView`, `fromJsonBorrowed`, `toJson` and all
