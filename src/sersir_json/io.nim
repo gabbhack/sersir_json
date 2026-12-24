@@ -19,10 +19,15 @@ type
     plain: bool # validated string with no escapes
   Output = object
     stream: Stream
-    buf: array[chunk, char]
-    used: int = 0
+    buf: string = newStringOfCap(chunk)
     number: string = "" # Reused float formatting scratch.
     sent: int = 0
+
+proc `=copy`(dest: var Output; src: Output) {.error.}
+proc `=dup`(src: Output): Output {.error.}
+
+proc `=copy`(dest: var Reader; src: Reader) {.error.}
+proc `=dup`(src: Reader): Reader {.error.}
 
 proc initReader(d: out Reader; input: Stream; limits: DecodeLimits) {.raises: SerdeFailure.} =
   limits.checkLimits()
@@ -159,7 +164,7 @@ proc readPresence*(d: var Reader): bool {.raises: SerdeFailure.} =
   if not result:
     let tok = d.token()
     let word = d.bytes(tok)
-    if word.len != 4 or cmpMem(addr word[0], readRawData("null"), 4) != 0: reject(invalidSyntax, "expected null")
+    if word != "null".toOpenArray(): reject(invalidSyntax, "expected null")
 proc skipScalar(d: var Reader) {.raises: SerdeFailure.} =
   let tok = d.token()
   if not tok.plain: validateScalar(d.bytes(tok), d.limits)
@@ -217,7 +222,7 @@ proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
   initReader(d, input, limits)
   let value = deserialize(d, T)
   d.finishRead()
-  result = value
+  result = ensureMove(value)
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
     consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.};
@@ -235,27 +240,31 @@ proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T];
   result = n
 
 proc drain(b: var Output) {.raises: SerdeFailure.} =
-  if b.used == 0: return
+  if b.buf.len == 0: return
   if b.stream.writeDataImpl == nil: reject(ioFailure, "stream does not support writes")
-  try: b.stream.writeData(addr b.buf[0], b.used)
+  try: b.stream.write(b.buf)
   except: reject(ioFailure, "stream write failed")
-  b.sent += b.used
-  b.used = 0
+  b.sent += b.buf.len
+  b.buf.setLen(0)
 
 proc add*(b: var Output; c: char) {.inline, raises: SerdeFailure.} =
-  b.buf[b.used] = c
-  inc b.used
-  if b.used == chunk: b.drain()
+  let before = b.buf.len
+  b.buf.add c
+  if b.buf.len == before: reject(outOfRange, "cannot grow stream buffer")
+  if b.buf.len == chunk: b.drain()
+
 proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
   var first = 0
   while first < text.len:
-    let count = min(chunk - b.used, text.len - first)
-    copyMem(addr b.buf[b.used], addr text[first], count)
-    b.used += count
-    first += count
-    if b.used == chunk: b.drain()
+    let last = min(text.len - first, chunk - b.buf.len) + first
+    let expected = b.buf.len + (last - first)
+    b.buf.add text.toOpenArray(first, last - 1)
+    if b.buf.len != expected: reject(outOfRange, "cannot grow stream buffer")
+    first = last
+    if b.buf.len == chunk: b.drain()
+
 proc addInt*[I: int64|uint64](b: var Output; n: I) {.raises: SerdeFailure.} =
-  var buf {.noinit.}: NumBuffer
+  var buf = default(NumBuffer)
   when I is int64: b.add(buf.formatInto(int64(n)))
   else: b.add(buf.formatInto(uint64(n)))
 proc addFloat*[F: SomeFloat](b: var Output; n: F) {.raises: SerdeFailure.} =

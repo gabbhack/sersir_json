@@ -20,6 +20,8 @@ type
     of true: input: openArray[char]
     else: discard
 
+proc `=copy`[B](dest: var JsonWriter[B]; src: JsonWriter[B]) {.error.}
+
 proc writeBool*[B: JsonBuffer](s: var JsonWriter[B]; x: bool) {.raises: SerdeFailure.} =
   s.pendingSome = false
   s.buf.add(if x: "true" else: "false")
