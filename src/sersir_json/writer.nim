@@ -15,11 +15,12 @@ type
     proc addFloat(b: var Self; x: float64) {.raises: SerdeFailure.}
 
   JsonWriter*[B] = object
-    buf*: B
-    pendingSome: bool
+    # Evaluate the source before the buffer in the two-argument constructor.
     case bound: bool
     of true: input: openArray[char]
     else: discard
+    buf*: B
+    pendingSome: bool
 
 proc `=copy`[B](dest: var JsonWriter[B]; src: JsonWriter[B]) {.error.}
 
@@ -219,8 +220,10 @@ func namedFields*[B](s: JsonWriter[B]) = discard
 
 func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
 
-func writer*[B](input: openArray[char]; buf: sink B): JsonWriter[B] =
-  JsonWriter[B](bound: true, input: input, buf: buf)
+# Only the source view is read-only. Construct a fresh mutable writer at the
+# call site and evaluate each argument exactly once.
+template writer*[B](source: openArray[char]; output: B): JsonWriter[B] =
+  JsonWriter[B](bound: true, input: source, buf: output)
 
 func finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
 
