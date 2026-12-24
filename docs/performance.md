@@ -1,5 +1,9 @@
 # Schema plans and string scanning
 
+The timings below describe historical revisions, **not** the Protocol 3
+scalar default. For current measurements compare the default build to
+`-d:sersirJsonFastScan` and to `-d:sersirJsonFastScan -d:sersirJsonNoSimd`.
+
 ## Setup
 
 Before: `sersir_json` `2a58556` (including both review fixes from PR #9),
@@ -206,3 +210,33 @@ skipped values. It cannot replace the strict full reader.
   round trips and validation semantics. Twitter exercises strings, nesting
   and large IDs, not every workload: Canada stresses coordinate arrays and
   CITM has many numeric object keys.
+
+## Protocol 3: streaming write allocations
+
+`writeJson` and `writeJsonArray` reserve a 4096-byte string buffer per call,
+even for a small document. They check the reservation **before** invoking
+the serializer or producer. Checked appends replace raw copies into an
+inline array. Draining writes the live bytes synchronously and reuses the
+capacity within that call, not across documents. The extra allocation is
+per document, not per flush. A later error can still leave a prefix in the
+stream.
+
+Allocations per `writeJson` of an ASCII string, including a fresh
+`StringStream` on both sides. Wire sizes include the quotes:
+
+| JSON bytes | Protocol 2 | Protocol 3 |
+|---|---:|---:|
+| 64, 4095, 4096, 4097, 8192 | 2 | 3 |
+| 32768 | 4 | 5 |
+
+The [streamwrite fixture](https://github.com/gabbhack/sersir/blob/f9195fbcdc97cd7def890bed72a27363904539be/bench/compile/streamwrite.nim)
+checks the output before measuring. Core/JSON `0377f7d`/`43afa65` vs
+`7cc0fd7`/`cc1e8fd` and `7cc0fd7`/`ee57074`; Nimony `e5cbbd77`, release,
+counted atomic ARC. Counts agreed across two alternating pairs per comparison
+on both C and native. This is not a timing comparison.
+
+If the whole document fits in memory, `toJsonInto` can reuse a caller-owned
+string. Reusing the destination stream alone does not reuse the writer's
+buffer. A reusable streaming buffer would need a reset policy after failed
+writes. An inline alternative should use checked `openArray` operations and
+retain the boundary and allocation-failure tests, not restore `copyMem`.

@@ -20,6 +20,15 @@ for test in tests/t*.nim; do
   done
 done
 
+# Isolate the small, recoverable heap from the rest of the suite.
+if [ "${1:-}" != --check-only ]; then
+  echo tests/streamheap.nim
+  for backend in c n; do
+    "$compiler" --silentMake --path:"$PWD/src" --path:"${SERSIR:-../sersir}/src" \
+      --nimcache:"$tmp/capped" "$backend" -d:nimMaxHeap=1 -d:nimHardenOutOfMem -r tests/streamheap.nim
+  done
+fi
+
 # Fail only for the expected diagnostic, not for missing imports or a crash.
 reject() {
   file="$tmp/$1.nim"
@@ -117,7 +126,7 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Bad]): Bad {.untyped, r
 try: discard fromJsonView("\"x\"", Bad)
 except SerdeFailure: discard
 NIM
-reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
+reject rawField 'deserialize(ssReader, openArray)' <<'NIM'
 import sersir_json
 import sersir
 type Entry {.serde.} = object

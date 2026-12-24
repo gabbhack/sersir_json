@@ -1,8 +1,8 @@
 ## Buffered blocking streams. Callers own, flush and close their streams.
+{.feature: "staticContracts".}
 import std/streams
 import sersir
 export serialize, deserialize, diagnostic, SerdeError, SerdeFailure, DecodeLimits, DefaultDecodeLimits
-import sersir/series
 import sersir_json/[views, writer, text]
 include boundary
 
@@ -16,14 +16,21 @@ type
     pos, used, depth, remaining: int
     eof: bool
   Token = object
-    first: int  # -1 for scratch, otherwise the offset in the current refill
-    plain: bool # validated string with no escapes
+    plain: bool      # validated string with no escapes
+    case spilled: bool
+    of true: discard # scratch owns every fragment
+    else: first: int # offset in the current refill
   Output = object
     stream: Stream
-    buf: array[chunk, char]
-    used: int = 0
+    buf: string = newStringOfCap(chunk)
     number: string = "" # Reused float formatting scratch.
     sent: int = 0
+
+proc `=copy`(dest: var Output; src: Output) {.error.}
+proc `=dup`(src: Output): Output {.error.}
+
+proc `=copy`(dest: var Reader; src: Reader) {.error.}
+proc `=dup`(src: Reader): Reader {.error.}
 
 proc initReader(d: out Reader; input: Stream; limits: DecodeLimits) {.raises: SerdeFailure.} =
   limits.checkLimits()
@@ -47,6 +54,7 @@ proc raw(d: var Reader): char {.inline, raises: SerdeFailure.} =
   if d.pos == d.used:
     if not d.eof: d.refill()
     if d.eof: return '\0'
+  if d.pos < 0 or d.pos >= d.buf.len: reject(ioFailure, "invalid stream buffer")
   result = d.buf[d.pos]
   if result == '\0': reject(invalidSyntax, "raw NUL in JSON")
 
@@ -61,7 +69,7 @@ proc expect(d: var Reader; c: char; kind = invalidSyntax) {.raises: SerdeFailure
   inc d.pos
 
 func bytes(d {.byref.}: Reader; token: Token): openArray[char] {.readonlyView.} =
-  if token.first < 0: result = d.scratch.toOpenArray(0, d.scratch.len - 1)
+  if token.spilled: result = d.scratch.toOpenArray(0, d.scratch.len - 1)
   else: result = d.buf.toOpenArray(token.first, d.pos - 1)
 
 proc token(d: var Reader): Token {.raises: SerdeFailure.} =
@@ -69,7 +77,7 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
   # and carry the escape state across refills. No slice survives a refill.
   let quoted = d.peek() == '"'
   var first = d.pos
-  result = Token(first: first, plain: quoted)
+  result = Token(spilled: false, first: first, plain: quoted)
   if quoted: inc d.pos
   var escaped = false
   var nonAscii = false
@@ -79,7 +87,7 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
       var done = false
       var i = d.pos
       if quoted:
-        while i < buf.len:
+        while i >= 0 and i < buf.len:
           if escaped:
             if buf[i] == '\0': reject(invalidSyntax, "raw NUL in JSON")
             escaped = false
@@ -88,7 +96,7 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
             var high = false
             i = scanRun(buf, i, high)
             nonAscii = nonAscii or high
-            if i == buf.len: break
+            if i < 0 or i >= buf.len: break
             let c = buf[i]
             inc i
             if c == '"':
@@ -99,25 +107,25 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
             escaped = true
         # At most six source bytes per decoded byte. Enforce the bound before
         # growing scratch, and leave the exact escape count to scanText.
-        let prefix = if result.first < 0: d.scratch.len else: 0
+        let prefix = if result.spilled: d.scratch.len else: 0
         let len = prefix + (i - first) - 1 - ord(done)
         if (result.plain and len > d.limits.maxStringBytes) or
             (len > 0 and (len - 1) div 6 >= d.limits.maxStringBytes):
           reject(outOfRange, "string byte limit exceeded")
       else:
-        while i < buf.len:
+        while i >= 0 and i < buf.len:
           let c = buf[i]
           if c in {' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}:
             done = true
             break
           if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
           inc i
-        if i == first and result.first >= 0: reject(wrongType, "expected scalar")
+        if i == first and not result.spilled: reject(wrongType, "expected scalar")
       d.pos = i
-      if done and result.first >= 0: break
-      if result.first >= 0:
+      if done and not result.spilled: break
+      if not result.spilled:
         d.scratch.setLen(0)
-        result.first = -1
+        result = Token(spilled: true, plain: result.plain)
       if i > first: d.scratch.add buf.toOpenArray(first, i - 1)
       if done: break
     d.refill()
@@ -126,10 +134,6 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
       break
     first = 0
   if result.plain and nonAscii: checkUtf8(d.bytes(result))
-
-proc scalar[T](d: var Reader; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
-  let tok = d.token()
-  result = fromJson(d.bytes(tok), T, d.limits)
 
 proc applyChars*[R](d: var Reader;
     consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
@@ -146,16 +150,25 @@ proc readString*(d: var Reader): string {.raises: SerdeFailure.} =
   result = ""
   result.add input.toOpenArray(1, input.len - 2)
 
-proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} = d.scalar(bool)
-proc readInt*(d: var Reader): int64 {.raises: SerdeFailure.} = d.scalar(int64)
-proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.} = d.scalar(uint64)
-proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.untyped, raises: SerdeFailure.} = d.scalar(F)
+proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} =
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), bool, d.limits)
+proc readInt*(d: var Reader): int64 {.raises: SerdeFailure.} =
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), int64, d.limits)
+proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.} =
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), uint64, d.limits)
+proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.raises: SerdeFailure.} =
+  let tok = d.token()
+  when F is float32: result = F(fromJson(d.bytes(tok), float32, d.limits))
+  else: result = F(fromJson(d.bytes(tok), float64, d.limits))
 proc readPresence*(d: var Reader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
   if not result:
     let tok = d.token()
     let word = d.bytes(tok)
-    if word.len != 4 or cmpMem(addr word[0], readRawData("null"), 4) != 0: reject(invalidSyntax, "expected null")
+    if word != "null".toOpenArray(): reject(invalidSyntax, "expected null")
 proc skipScalar(d: var Reader) {.raises: SerdeFailure.} =
   let tok = d.token()
   if not tok.plain: validateScalar(d.bytes(tok), d.limits)
@@ -168,8 +181,9 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
 include framing
 
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var Reader; index: int; names: openArray[string]): FieldKey {.raises: SerdeFailure.} =
-    if not d.more(index, '}'): return NoField()
+  proc nextKnownField*(d: var Reader; index: RecordPosition; names: openArray[
+      string]): KnownKey {.raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return KnownEnd()
     block:
       let tok = d.token()
       let input = d.bytes(tok)
@@ -177,78 +191,100 @@ when not defined(sersirJsonOwnedKeys):
       else: result = lookup(fromJson(input, string, d.limits), names)
     d.expect(':')
 
-  when declared(plannedIndex):
-    proc nextPlannedField*(d: var Reader; index: int; names: openArray[string]; expected: int; plan: openArray[int];
-        canSkip: bool; unknown: var string): int {.raises: SerdeFailure.} =
-      if not d.more(index, '}'): return PlanEnd
-      result = expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected)
-      if result >= 0: return
-      let tok = d.token()
-      var decoded = ""
-      block:
-        let input = d.bytes(tok)
-        if tok.plain: result = plannedIndex(input.toOpenArray(1, input.len - 2), names, plan)
-        else:
-          decoded = fromJson(input, string, d.limits)
-          result = plannedIndex(decoded, names, plan)
-      if result >= 0:
-        d.expect(':')
-        return
-      # Retain a COW owner, never a slice across a possible refill. For a
-      # successful skip within one block this creates no string allocation.
-      let owner = if not tok.plain: move(decoded) elif tok.first < 0: d.scratch else: d.buf
-      let first = if tok.plain: max(0, tok.first) + 1 else: 0
-      let last = if not tok.plain: owner.len - 1 elif tok.first < 0: owner.len - 2 else: d.pos - 2
+  proc nextPlannedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return PlanEnd()
+    if expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected):
+      return PlanHit(spelling: expected.id)
+    var hit = SpellingHint(found: false)
+    let tok = d.token()
+    var decoded = ""
+    block:
+      let input = d.bytes(tok)
+      if tok.plain: hit = plannedIndex(input.toOpenArray(1, input.len - 2), names, plan)
+      else:
+        decoded = fromJson(input, string, d.limits)
+        hit = plannedIndex(decoded, names, plan)
+    if hit.found:
       d.expect(':')
-      if canSkip:
-        atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()
-        return PlanSkipped
-      unknown = ownedKey(owner.toOpenArray(first, last))
-      result = PlanUnknown
+      return PlanHit(spelling: hit.id)
+    # Retain a COW owner, never a slice across a possible refill. For a
+    # successful skip within one block this creates no string allocation.
+    let owner = if not tok.plain: move(decoded) elif tok.spilled: d.scratch else: d.buf
+    let first = if not tok.plain: 0 elif tok.spilled: 1 else: tok.first + 1
+    let last = if not tok.plain: owner.len - 1 elif tok.spilled: owner.len - 2 else: d.pos - 2
+    d.expect(':')
+    if canSkip:
+      atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()
+      return PlanSkipped()
+    let unknown = ownedKey(owner.toOpenArray(first, last))
+    result = PlanUnknown(name: ensureMove(unknown))
 
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
-    limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
+    limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Read through EOF. No TextSpan or references into the refill buffer.
   var d: Reader
   initReader(d, input, limits)
-  result = closed(decode[Reader, T])(d, T)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = ensureMove(value)
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
     consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.};
-    limits = DefaultDecodeLimits): int {.untyped, raises: SerdeFailure.} =
+    limits = DefaultDecodeLimits): int {.raises: SerdeFailure.} =
   ## Deliver items synchronously. An error does not roll back earlier items.
   var d: Reader
   initReader(d, input, limits)
-  let n = closed(readSeries[Reader, T, C])(d, T, state, consume)
+  var n = 0
+  let count = d.openSeq()
+  while d.nextElement(ElementPosition(n), count):
+    atPath($n): (block: consume)(state, deserialize(d, T))
+    inc n
+  d.closeSeq()
   d.finishRead()
   result = n
 
+func checkBuffer(b: Output) {.raises: SerdeFailure.} =
+  # A failed reservation can return a non-empty sentinel. Never expose it
+  # as a prefix, or invoke a serializer/producer before checking it.
+  if b.buf.isOom: reject(outOfRange, "cannot allocate stream buffer")
+
 proc drain(b: var Output) {.raises: SerdeFailure.} =
-  if b.used == 0: return
+  if b.buf.len == 0: return
   if b.stream.writeDataImpl == nil: reject(ioFailure, "stream does not support writes")
-  try: b.stream.writeData(addr b.buf[0], b.used)
+  # Stream.write(string) may allocate a NUL-terminated copy. On failure it
+  # can pass a sentinel with the original length. Use only the live bytes;
+  # writeData consumes them synchronously, before the buffer is reused.
+  try: b.stream.writeData(readRawData(b.buf), b.buf.len)
   except: reject(ioFailure, "stream write failed")
-  b.sent += b.used
-  b.used = 0
+  b.sent += b.buf.len
+  b.buf.setLen(0)
 
 proc add*(b: var Output; c: char) {.inline, raises: SerdeFailure.} =
-  b.buf[b.used] = c
-  inc b.used
-  if b.used == chunk: b.drain()
+  let before = b.buf.len
+  b.buf.add c
+  if b.buf.isOom or b.buf.len != before + 1: reject(outOfRange, "cannot grow stream buffer")
+  if b.buf.len == chunk: b.drain()
+
 proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
   var first = 0
   while first < text.len:
-    let count = min(chunk - b.used, text.len - first)
-    copyMem(addr b.buf[b.used], addr text[first], count)
-    b.used += count
-    first += count
-    if b.used == chunk: b.drain()
-proc addInt*[I: int64|uint64](b: var Output; n: I) {.untyped, raises: SerdeFailure.} =
-  var buf {.noinit.}: NumBuffer
-  b.add(buf.formatInto(n))
-proc addFloat*[F: SomeFloat](b: var Output; n: F) {.untyped, raises: SerdeFailure.} =
+    let last = min(text.len - first, chunk - b.buf.len) + first
+    let expected = b.buf.len + (last - first)
+    b.buf.add text.toOpenArray(first, last - 1)
+    if b.buf.isOom or b.buf.len != expected: reject(outOfRange, "cannot grow stream buffer")
+    first = last
+    if b.buf.len == chunk: b.drain()
+
+proc addInt*[I: int64|uint64](b: var Output; n: I) {.raises: SerdeFailure.} =
+  var buf = default(NumBuffer)
+  when I is int64: b.add(buf.formatInto(int64(n)))
+  else: b.add(buf.formatInto(uint64(n)))
+proc addFloat*[F: SomeFloat](b: var Output; n: F) {.raises: SerdeFailure.} =
   b.number.setLen(0)
-  b.number.addFloat n
+  when F is float32: b.number.addFloat float32(n)
+  else: b.number.addFloat float64(n)
+  if b.number.isOom: reject(outOfRange, "cannot format JSON number")
   # Snapshot the COW string before taking a mutable reference to b.
   let digits = b.number
   b.add(digits)
@@ -257,19 +293,30 @@ proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
   s.buf.drain()
   result = s.buf.sent
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.untyped, raises: SerdeFailure.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.raises: SerdeFailure.} =
   ## Byte count on success. A failing write may leave a prefix in the stream.
   var s = writer(Output(stream: output))
-  result = closed(encode[int, JsonWriter[Output], T])(s, value)
+  s.buf.checkBuffer()
+  serialize(s, value)
+  result = s.finishWrite()
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): int {.untyped,
-    raises: SerdeFailure.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T,
+    char]): int {.raises: SerdeFailure.} =
   var s = writer(doc.source, Output(stream: output))
-  result = closed(encode[int, JsonWriter[Output], T])(s, doc.value)
+  s.buf.checkBuffer()
+  serialize(s, doc.value)
+  result = s.finishWrite()
 
 proc writeJsonArray*[T: Serializable[JsonWriter[Output]]; C](output: Stream; count: int; state: var C;
-    produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
+    produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.raises: SerdeFailure.} =
   ## Stream a known number of items. No seq[T] or whole-document buffer.
   var s = writer(Output(stream: output))
-  closed(writeSeries[JsonWriter[Output], T, C])(s, count, state, produce)
+  s.buf.checkBuffer()
+  if count < 0: reject(invalidValue, "negative item count")
+  s.beginSeq(count)
+  for i in 0 ..< count:
+    atPath($i):
+      s.writeElement(ElementPosition(i))
+      serialize(s, (block: produce)(state))
+  s.endSeq()
   result = s.finishWrite()

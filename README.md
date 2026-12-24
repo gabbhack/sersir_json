@@ -2,8 +2,12 @@
 
 **[1.0.0-rc](sersir_json.nimble)** · [MIT](LICENSE)
 
-JSON adapter for Sersir on **Nimony 0.6.5** (Protocol 2). No DOM. `import sersir_json`
+JSON adapter for Sersir on **Nimony 0.6.5** (Protocol 3). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
+
+The default scanner uses checked array accesses. For long strings,
+`-d:sersirJsonFastScan` opts into bounded raw loads (including SSE2 on
+amd64 C); see [scanner trade-offs](docs/architecture.md).
 
 ## Install
 
@@ -64,7 +68,7 @@ Message and stream calls return values directly. Propagate `{.raises: SerdeFailu
 or catch it and call `diagnostic(failure)` for an owned kind, message and path.
 The adapter does not export the error kind names. For comparisons like
 `diagnostic(failure).kind == trailingData`, also `import sersir/protocol`
-(or `import sersir` for models). The adapter checks Protocol 2 at import.
+(or `import sersir` for models). The adapter checks Protocol 3 at import.
 
 ## Reuse output storage
 
@@ -161,7 +165,7 @@ except SerdeFailure as e: panic diagnostic(e).message
 - `readJson(stream, T)` decodes one complete message through EOF. `writeJson(stream, value)`
   writes one message and returns the byte count. Both leave the stream open.
 - `readJsonArray` and `writeJsonArray` keep only the current item, not a `seq`.
-  They use Sersir's `readSeries` / `writeSeries`. Producers supply an exact count.
+  The adapter traverses the array directly. Producers supply an exact count.
   Readers return the number of items; writers return bytes. No input borrowing
   from a refill buffer. More detail in [architecture](docs/architecture.md).
 - A stream may already contain a prefix on error. Earlier consumer effects stand.

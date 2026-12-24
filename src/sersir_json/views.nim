@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Strict in-memory JSON. The cursor borrows input, never a lexer token.
 import std/[parseutils, unicode]
 import sersir
@@ -7,29 +8,41 @@ include boundary
 type
   TextView* = object
     text: string # retained COW source or an owned decoded string
-    first, count: int
-    shared: bool
+    case shared: bool
+    of true: first, count: int
+    else: discard
+  TextRun = object
+    case plain: bool
+    of true: first: int
+    else: discard
+  TextMode = enum
+    readOwned, readSpans, readViews
   ViewReader = object
     input: openArray[char]
     limits: DecodeLimits
     # Generic entry points construct this cursor in the caller.
     pos: int = 0
     depth: int = 0
-    lend: bool = false
-    case retained: bool
-    of true:
+    case mode: TextMode
+    of readViews:
       backing: string
       copyEscapes: bool
     else: discard
 
-func len*(v: TextView): int = v.count
+proc `=copy`(dest: var ViewReader; src: ViewReader) {.error.}
+proc `=dup`(src: ViewReader): ViewReader {.error.}
+
+func len*(v: TextView): int =
+  if v.shared: result = v.count
+  else: result = v.text.len
 func sharesInput*(v: TextView): bool =
   ## A range of the original text, not a decoded string. Inline strings copy.
   v.shared
 
 func chars*(v {.byref.}: TextView): openArray[char] {.readonlyView.} =
   ## Read-only UTF-8 bytes. The view must outlive the slice.
-  result = toOpenArray(v.text, v.first, v.first + v.count - 1)
+  if v.shared: result = toOpenArray(v.text, v.first, v.first + v.count - 1)
+  else: result = v.text.toOpenArray()
 
 func `$`*(v: TextView): string =
   ## Return the field alone, without retaining its containing document.
@@ -38,38 +51,38 @@ func `$`*(v: TextView): string =
   result.add v.chars
 
 func textView*(text: sink string): TextView =
-  result = TextView(count: text.len, text: text)
+  result = TextView(shared: false, text: ensureMove(text))
 
-proc serialize*[S: Serializer](s: var S; v: TextView) {.untyped, raises: SerdeFailure.} =
-  when compiles(s.writePlainText(v.chars)):
-    if v.shared:
-      # Only scanText can construct a shared view. No escapes, controls,
-      # unvalidated bytes or surrounding quotes are present in this range.
-      s.writePlainText(v.chars)
-      return
-  serialize(s, v.chars)
+proc writePlainText[S: Serializer](s: var S; text: openArray[char]) {.raises: SerdeFailure.} =
+  serialize(s, text)
 
-proc peek(d: var ViewReader): char {.inline.} =
-  while d.pos < d.input.len:
+proc serialize*[S: Serializer](s: var S; v: TextView) {.raises: SerdeFailure.} =
+  # Only scanText can construct a shared view. No escapes, controls,
+  # unvalidated bytes or surrounding quotes are present in this range.
+  if v.shared: s.writePlainText(v.chars)
+  else: serialize(s, v.chars)
+
+func peek(d: var ViewReader): char {.inline.} =
+  while d.pos >= 0 and d.pos < d.input.len:
     let c = d.input[d.pos]
     if c > ' ' or c notin {' ', '\t', '\r', '\n'}: return c
     inc d.pos
   result = '\0'
 
-proc expect(d: var ViewReader; c: char; kind = invalidSyntax) {.inline, raises: SerdeFailure.} =
+func expect(d: var ViewReader; c: char; kind = invalidSyntax) {.inline, raises: SerdeFailure.} =
   if d.peek() != c: reject(kind, "expected " & $c)
   inc d.pos
 
-proc keyword(d: var ViewReader; word: string) {.raises: SerdeFailure.} =
+func keyword(d: var ViewReader; word: string) {.raises: SerdeFailure.} =
   for c in word:
-    if d.pos >= d.input.len or d.input[d.pos] != c:
+    if d.pos < 0 or d.pos >= d.input.len or d.input[d.pos] != c:
       reject(invalidSyntax, "invalid JSON keyword")
     inc d.pos
 
-proc hex4(d: var ViewReader): int {.raises: SerdeFailure.} =
+func hex4(d: var ViewReader): int {.raises: SerdeFailure.} =
   result = 0
   for i in 0 ..< 4:
-    if d.pos >= d.input.len: reject(invalidSyntax, "truncated Unicode escape")
+    if d.pos < 0 or d.pos >= d.input.len: reject(invalidSyntax, "truncated Unicode escape")
     let c = d.input[d.pos]
     inc d.pos
     result = result * 16
@@ -79,11 +92,11 @@ proc hex4(d: var ViewReader): int {.raises: SerdeFailure.} =
     of 'A'..'F': result += ord(c) - ord('A') + 10
     else: reject(invalidSyntax, "invalid Unicode escape")
 
-proc countBytes(remaining: var int; n: int) {.inline, raises: SerdeFailure.} =
+func countBytes(remaining: var int; n: int) {.inline, raises: SerdeFailure.} =
   if n > remaining: reject(outOfRange, "string byte limit exceeded")
   remaining -= n
 
-proc unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
+func unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
   var code = d.hex4()
   if code in 0xd800 .. 0xdbff:
     d.keyword("\\u")
@@ -103,17 +116,17 @@ func unescape(c: char): char {.inline.} =
   of 'f': result = '\f'
   else: result = '\0'
 
-proc escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var int) {.raises: SerdeFailure.} =
+func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var int) {.raises: SerdeFailure.} =
   # Batch ordinary runs and short escapes, flushing only for Unicode escapes
   # and full blocks. Validate UTF-8 before consuming the next escape.
-  var buf {.noinit.}: array[512, char]
+  var buf = default(array[512, char])
   var used = 0
   template flush() =
     if keep and used > 0: decoded.add buf.toOpenArray(0, used - 1)
     used = 0
   var high = false
   var start = d.pos
-  while d.pos < d.input.len:
+  while d.pos >= 0 and d.pos < d.input.len:
     var c = d.input[d.pos]
     inc d.pos
     if c == '\\' or c == '"':
@@ -124,7 +137,7 @@ proc escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       if c == '"':
         flush()
         return
-      if d.pos == d.input.len: reject(invalidSyntax, "truncated escape")
+      if d.pos < 0 or d.pos >= d.input.len: reject(invalidSyntax, "truncated escape")
       let code = d.input[d.pos]
       inc d.pos
       if code == 'u':
@@ -140,6 +153,7 @@ proc escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       start = d.pos
     elif c < ' ': reject(invalidSyntax, "unescaped control character")
     elif c >= '\x80': high = true
+    if used < 0 or used >= buf.len: reject(outOfRange, "invalid string block")
     buf[used] = c
     inc used
     if used == buf.len:
@@ -147,6 +161,7 @@ proc escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       # Keep the original start for UTF-8 validation across the boundary.
       let first = d.pos
       var tail = false
+      if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid escape")
       d.pos = scanRun(d.input, first, tail)
       high = high or tail
       if d.pos - start > remaining: reject(outOfRange, "string byte limit exceeded")
@@ -158,14 +173,15 @@ proc escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       if keep and d.pos > first: decoded.add d.input.toOpenArray(first, d.pos - 1)
   reject(invalidSyntax, "unterminated string")
 
-proc scanText(d: var ViewReader; keep: bool; decoded: var string): int {.raises: SerdeFailure.} =
+func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.raises: SerdeFailure.} =
   # Return the start of a plain slice ending just before the closing quote.
-  # Escapes return -1; validate them even when skipping the decoded bytes.
+  # Escaped tokens have no offset; validate even when not keeping the bytes.
   d.expect('"', wrongType)
   let first = d.pos
   var nonAscii = false
+  if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
   let stop = scanRun(d.input, first, nonAscii)
-  if stop == d.input.len: reject(invalidSyntax, "unterminated string")
+  if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
   let c = d.input[stop]
   if c < ' ': reject(invalidSyntax, "unescaped control character")
   var remaining = d.limits.maxStringBytes
@@ -173,67 +189,72 @@ proc scanText(d: var ViewReader; keep: bool; decoded: var string): int {.raises:
   if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
   if c == '"':
     d.pos = stop + 1
-    return first
+    return TextRun(plain: true, first: first)
   if keep and stop > first: decoded.add d.input.toOpenArray(first, stop - 1)
   d.pos = stop
   d.escaped(keep, decoded, remaining)
-  result = -1
+  result = TextRun(plain: false)
 
-proc skipText(d: var ViewReader): int {.raises: SerdeFailure.} =
+func skipText(d: var ViewReader): TextRun {.raises: SerdeFailure.} =
   var unused = ""
   result = d.scanText(false, unused)
 
-proc plain(d: var ViewReader): TextSpan {.raises: SerdeFailure.} =
-  let first = d.skipText()
-  if first < 0: reject(unsupportedValue, "escaped text requires a copy")
-  result = span(d.input, first, d.pos - first - 1)
+func plain(d: var ViewReader): TextSpan {.raises: SerdeFailure.} =
+  let run = d.skipText()
+  if not run.plain: reject(unsupportedValue, "escaped text requires a copy")
+  result = span(d.input, run.first, d.pos - run.first - 1)
 
 proc applyChars*[R](d: var ViewReader;
     consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
   var token = ""
-  let first = d.scanText(true, token)
-  if first < 0: result = consume(token)
-  else: result = consume(d.input.toOpenArray(first, d.pos - 2))
+  let run = d.scanText(true, token)
+  if not run.plain: result = consume(token)
+  else: result = consume(d.input.toOpenArray(run.first, d.pos - 2))
 
-proc readTextSpan*(d: var ViewReader): TextSpan {.raises: SerdeFailure.} =
-  if not d.lend: reject(unsupportedValue, "TextSpan requires fromJsonBorrowed")
+func readTextSpan*(d: var ViewReader): TextSpan {.raises: SerdeFailure.} =
+  if d.mode != readSpans: reject(unsupportedValue, "TextSpan requires fromJsonBorrowed")
   result = d.plain()
 
-proc readString*(d: var ViewReader): string {.raises: SerdeFailure.} =
+func readString*(d: var ViewReader): string {.raises: SerdeFailure.} =
   result = ""
-  let first = d.scanText(true, result)
-  if first >= 0: result.add d.input.toOpenArray(first, d.pos - 2)
+  let run = d.scanText(true, result)
+  if run.plain: result.add d.input.toOpenArray(run.first, d.pos - 2)
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextView]): TextView {.untyped, raises: SerdeFailure.} =
-  when D is ViewReader:
-    if d.retained:
-      var token = ""
-      let first = d.scanText(d.copyEscapes, token)
-      if first >= 0:
-        return TextView(shared: true, text: d.backing, first: first, count: d.pos - first - 1)
-      if not d.copyEscapes: reject(unsupportedValue, "escaped text requires a copy")
-      return textView(move(token))
+proc readTextView[D: Deserializer](d: var D): TextView {.raises: SerdeFailure.} =
+  textView(d.readString())
+
+func readTextView*(d: var ViewReader): TextView {.raises: SerdeFailure.} =
+  if d.mode == readViews:
+    var token = ""
+    let run = d.scanText(d.copyEscapes, token)
+    if run.plain:
+      return TextView(shared: true, text: d.backing, first: run.first, count: d.pos - run.first - 1)
+    if not d.copyEscapes: reject(unsupportedValue, "escaped text requires a copy")
+    return textView(move(token))
   result = textView(d.readString())
 
-proc readBool*(d: var ViewReader): bool {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextView]): TextView {.raises: SerdeFailure.} =
+  result = d.readTextView()
+
+func readBool*(d: var ViewReader): bool {.raises: SerdeFailure.} =
   case d.peek()
   of 't': d.keyword("true"); result = true
   of 'f': d.keyword("false"); result = false
   else: reject(wrongType, "expected boolean")
 
-proc readPresence*(d: var ViewReader): bool {.raises: SerdeFailure.} =
+func readPresence*(d: var ViewReader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
   if not result: d.keyword("null")
 
 include numbers
 
-proc finishRead*(d: var ViewReader) {.raises: SerdeFailure.} =
+func finishRead*(d: var ViewReader) {.raises: SerdeFailure.} =
   discard d.peek()
-  if d.pos < d.input.len and d.input[d.pos] == '\0': reject(invalidSyntax, "raw NUL in JSON")
+  if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] == '\0': reject(invalidSyntax, "raw NUL in JSON")
   if d.pos != d.input.len: reject(trailingData, "expected end of input")
 
-proc skipKey(d: var ViewReader) {.raises: SerdeFailure.} = discard d.skipText()
-proc skipScalar(d: var ViewReader) {.raises: SerdeFailure.} =
+func skipKey(d: var ViewReader) {.raises: SerdeFailure.} = discard d.skipText()
+func skipScalar(d: var ViewReader) {.raises: SerdeFailure.} =
   case d.peek()
   of '"': discard d.skipText()
   of 'n': d.keyword("null")
@@ -246,78 +267,88 @@ include framing
 
 # Retain a baseline for adapter conformance and allocation benchmarks.
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var ViewReader; index: int; names: openArray[string]): FieldKey {.raises: SerdeFailure.} =
-    if not d.more(index, '}'): return NoField()
+  proc nextKnownField*(d: var ViewReader; index: RecordPosition; names: openArray[
+      string]): KnownKey {.raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return KnownEnd()
     var token = ""
-    let first = d.scanText(true, token)
+    let run = d.scanText(true, token)
     let last = d.pos - 2
     d.expect(':')
-    if first < 0: result = lookup(token, names)
-    else: result = lookup(d.input.toOpenArray(first, last), names)
+    if not run.plain: result = lookup(token, names)
+    else: result = lookup(d.input.toOpenArray(run.first, last), names)
 
-  when declared(plannedIndex):
-    proc nextPlannedField*(d: var ViewReader; index: int; names: openArray[string]; expected: int; plan: openArray[int];
-        canSkip: bool; unknown: var string): int {.raises: SerdeFailure.} =
-      if not d.more(index, '}'): return PlanEnd
-      result = expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected)
-      if result >= 0: return
-      var token = ""
-      let first = d.scanText(true, token)
-      let last = d.pos - 2
-      d.expect(':')
-      if first < 0: result = plannedIndex(token, names, plan)
-      else: result = plannedIndex(d.input.toOpenArray(first, last), names, plan)
-      if result >= 0: return
-      if canSkip:
-        # atPath evaluates its name only if skipValue raises. The input is
-        # immutable, so the slice is still available after any nested skip.
-        atPath(if first < 0: token else: ownedKey(d.input.toOpenArray(first, last))):
-          d.skipValue()
-        return PlanSkipped
-      unknown = if first < 0: move(token) else: ownedKey(d.input.toOpenArray(first, last))
-      result = PlanUnknown
+  proc nextPlannedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return PlanEnd()
+    if expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected):
+      return PlanHit(spelling: expected.id)
+    var hit = SpellingHint(found: false)
+    var token = ""
+    let run = d.scanText(true, token)
+    let last = d.pos - 2
+    d.expect(':')
+    if not run.plain: hit = plannedIndex(token, names, plan)
+    else: hit = plannedIndex(d.input.toOpenArray(run.first, last), names, plan)
+    if hit.found: return PlanHit(spelling: hit.id)
+    if canSkip:
+      # atPath evaluates its name only if skipValue raises. The input is
+      # immutable, so the slice is still available after any nested skip.
+      atPath(if not run.plain: token else: ownedKey(d.input.toOpenArray(run.first, last))):
+        d.skipValue()
+      return PlanSkipped()
+    let unknown = if not run.plain: move(token) else: ownedKey(d.input.toOpenArray(run.first, last))
+    result = PlanUnknown(name: ensureMove(unknown))
 
-proc checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFailure.} =
+func checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFailure.} =
   limits.checkLimits()
   if input.len > limits.maxInputBytes: reject(outOfRange, "input byte limit exceeded")
 
-proc validateScalar*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
+func validateScalar*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
   ## For stream tokens, including arbitrary-precision numbers in skipped fields.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, retained: false)
+  var d = ViewReader(input: input, limits: limits, mode: readOwned)
   d.skipScalar()
   d.finishRead()
 
 proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
-    limits = DefaultDecodeLimits): T {.untyped,
-    raises: SerdeFailure.} =
+    limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Read owned values. Do not retain input or accept span requests.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, retained: false)
-  result = closed(decode[ViewReader, T])(d, T)
+  var d = ViewReader(input: input, limits: limits, mode: readOwned)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = ensureMove(value)
 
 proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedesc[T];
-    copyEscapes = true; limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
+    copyEscapes = true; limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Share unescaped TextView payloads. Escapes need decoding into separate
   ## storage; pass copyEscapes = false to reject such payloads instead.
   checkInput(input, limits)
   let backing = input
-  var d = ViewReader(input: input, limits: limits, retained: true, backing: backing, copyEscapes: copyEscapes)
-  result = closed(decode[ViewReader, T])(d, T)
+  var d = ViewReader(input: input, limits: limits, mode: readViews, backing: backing, copyEscapes: copyEscapes)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = ensureMove(value)
+
+# Select the library constructor before introducing the model's overloads.
+type Wrap[T] = proc(input: openArray[char]; value: sink T): Borrowed[T, char] {.nimcall.}
+func document[T](): Wrap[T] {.inline.} = sersir.borrowed[char, T]
 
 proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
     limits = DefaultDecodeLimits): Borrowed[T,
-    char] {.untyped, raises: SerdeFailure.} =
+    char] {.raises: SerdeFailure.} =
   ## One input borrow. Resolve `TextSpan` fields with `doc[part]`.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, lend: true, retained: false)
-  result = closed(decodeBorrowed[char, ViewReader, T])(input, d, T)
+  var d = ViewReader(input: input, limits: limits, mode: readSpans)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = document[T]()(input, ensureMove(value))
 
 proc borrowJsonString*(input: openArray[char]; limits = DefaultDecodeLimits): openArray[char] {.readonlyView,
     raises: SerdeFailure.} =
   ## Exactly one plain JSON string.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, lend: true, retained: false)
+  var d = ViewReader(input: input, limits: limits, mode: readSpans)
   let part = d.plain()
   d.finishRead()
   result = input.slice(part)
