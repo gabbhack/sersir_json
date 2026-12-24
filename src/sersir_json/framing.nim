@@ -17,19 +17,19 @@ proc more(d: var Reader; index: int; closing: char): bool {.raises: SerdeFailure
   dec d.limits.maxTotalItems
   result = true
 
-proc openSeq*(d: var Reader): int {.raises: SerdeFailure.} =
+proc openSeq*(d: var Reader): ContainerSize {.raises: SerdeFailure.} =
   d.enter('[')
-  result = -1
-proc nextElement*(d: var Reader; index, count: int): bool {.raises: SerdeFailure.} =
-  if not d.more(index, ']'): return false
+  result = UnknownCount()
+proc nextElement*(d: var Reader; index: ElementPosition; count: ContainerSize): bool {.raises: SerdeFailure.} =
+  if not d.more(int(index), ']'): return false
   if d.peek() in {'\0', ',', ']', '}', ':'}: reject(invalidSyntax, "expected array item")
   result = true
 proc closeSeq*(d: var Reader) {.raises: SerdeFailure.} =
   d.expect(']')
   dec d.depth
 proc openRecord*(d: var Reader) {.raises: SerdeFailure.} = d.enter('{')
-proc nextField*(d: var Reader; index, count: int): FieldKey {.raises: SerdeFailure.} =
-  if not d.more(index, '}'): return NoField()
+proc nextField*(d: var Reader; index: RecordPosition; count: int): FieldKey {.raises: SerdeFailure.} =
+  if not d.more(int(index), '}'): return NoField()
   let name = d.readString()
   d.expect(':')
   result = ByName(name: name)
@@ -40,9 +40,9 @@ proc closeRecord*(d: var Reader) {.raises: SerdeFailure.} =
 proc skipValue*(d: var Reader) {.raises: SerdeFailure.} =
   case d.peek()
   of '[':
-    discard d.openSeq()
+    let count = d.openSeq()
     var i = 0
-    while d.nextElement(i, -1):
+    while d.nextElement(ElementPosition(i), count):
       d.skipValue()
       inc i
     d.closeSeq()

@@ -185,8 +185,8 @@ proc beginSeq*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeF
   when B is string:
     if count >= 8: reserveRoot(string(s.buf), count, 8)
   s.buf.add '['
-proc writeElement*[B: JsonBuffer](s: var JsonWriter[B]; index: int) {.raises: SerdeFailure.} =
-  if index != 0: s.buf.add ','
+proc writeElement*[B: JsonBuffer](s: var JsonWriter[B]; index: ElementPosition) {.raises: SerdeFailure.} =
+  if int(index) != 0: s.buf.add ','
 proc endSeq*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add ']'
 
 proc beginRecord*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
@@ -194,15 +194,15 @@ proc beginRecord*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: Ser
   when B is string:
     if count >= 3: reserveRoot(string(s.buf), count, 32)
   s.buf.add '{'
-proc writeField*[B: JsonBuffer](s: var JsonWriter[B]; index: int; name: string) {.raises: SerdeFailure.} =
-  s.quoted(name, index != 0, true)
+proc writeField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; name: string) {.raises: SerdeFailure.} =
+  s.quoted(name, int(index) != 0, true)
 
 template keyLiteral(name: static[string]; witness: typed): string {.plugin: "keyliteral".}
 
-proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: int; fragment: string) {.raises: SerdeFailure.} =
+proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragment: string) {.raises: SerdeFailure.} =
   if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
   s.pendingSome = false
-  let first = ord(index == 0)
+  let first = ord(int(index) == 0)
   let key = fragment.toOpenArray(first, fragment.high)
   when B is string:
     if key.len > MaxContainerLen - string(s.buf).len: reject(outOfRange, "JSON document too long")
@@ -210,7 +210,7 @@ proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: int; fragment: string
   when B is string:
     if string(s.buf).isOom: reject(outOfRange, "cannot grow JSON buffer")
 
-template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: int; name: static[string]) =
+template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; name: static[string]) =
   ## Prequote a schema literal, omitting the comma only at runtime index zero.
   appendKey(s, index, keyLiteral(name, (B, )))
 
