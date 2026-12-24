@@ -16,7 +16,7 @@ type
     pos, used, depth, remaining: int
     eof: bool
   Token = object
-    plain: bool # validated string with no escapes
+    plain: bool      # validated string with no escapes
     case spilled: bool
     of true: discard # scratch owns every fragment
     else: first: int # offset in the current refill
@@ -181,7 +181,8 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
 include framing
 
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var Reader; index: RecordPosition; names: openArray[string]): KnownKey {.raises: SerdeFailure.} =
+  proc nextKnownField*(d: var Reader; index: RecordPosition; names: openArray[
+      string]): KnownKey {.raises: SerdeFailure.} =
     if not d.more(int(index), '}'): return KnownEnd()
     block:
       let tok = d.token()
@@ -190,8 +191,8 @@ when not defined(sersirJsonOwnedKeys):
       else: result = lookup(fromJson(input, string, d.limits), names)
     d.expect(':')
 
-  proc nextPlannedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
-      canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+  proc nextPlannedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
     if not d.more(int(index), '}'): return PlanEnd()
     if expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected):
       return PlanHit(spelling: expected.id)

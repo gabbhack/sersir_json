@@ -267,7 +267,8 @@ include framing
 
 # Retain a baseline for adapter conformance and allocation benchmarks.
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var ViewReader; index: RecordPosition; names: openArray[string]): KnownKey {.raises: SerdeFailure.} =
+  proc nextKnownField*(d: var ViewReader; index: RecordPosition; names: openArray[
+      string]): KnownKey {.raises: SerdeFailure.} =
     if not d.more(int(index), '}'): return KnownEnd()
     var token = ""
     let run = d.scanText(true, token)
@@ -276,8 +277,8 @@ when not defined(sersirJsonOwnedKeys):
     if not run.plain: result = lookup(token, names)
     else: result = lookup(d.input.toOpenArray(run.first, last), names)
 
-  proc nextPlannedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
-      canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+  proc nextPlannedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
     if not d.more(int(index), '}'): return PlanEnd()
     if expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected):
       return PlanHit(spelling: expected.id)
