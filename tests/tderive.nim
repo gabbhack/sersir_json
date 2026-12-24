@@ -27,7 +27,7 @@ type
     quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
     memo* {.skipped.}: string
     secret: string
-  Flags {.serde(defaultValue(defaultFor)).} = object
+  Flags {.serde(defaultValue(defaultFor[int]())).} = object
     writeOnly {.skipDeserializing.}: int
     readOnly {.skipSerializing.}: int
     oldName {.renameSerialize("new"), renameDeserialize("old").}: int
@@ -118,9 +118,9 @@ discard must(fromJson(names, Names))
 
 proc strict(model: static[string]; field: string) {.raises: SerdeFailure.} =
   reject(unknownField, model & ": unknown field " & field)
-proc readGeneric[T; D: Deserializer](d: var D): T {.untyped, raises: SerdeFailure.} = deserialize(d, T)
+proc readNumber[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
 type Entry {.serde(onUnknownKeys(strict)).} = object
-  number {.deserializeWith(readGeneric).}: int
+  number {.deserializeWith(readNumber).}: int
 let forward = must(fromJson("""{"future":[1,{"k":null}],"title":"kept"}""", PublicInput))
 assert forward.title == "kept"
 let unexpected = rejected(fromJson("""{"new/key":true}""", Entry))

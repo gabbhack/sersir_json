@@ -1,43 +1,57 @@
+{.feature: "staticContracts".}
 ## Text output for one message.
 import sersir_json/text
 import sersir
 include boundary
 
 type
+  JsonBuffer = concept
+    proc add(b: var Self; c: char) {.raises: SerdeFailure.}
+    proc add(b: var Self; text: openArray[char]) {.raises: SerdeFailure.}
+  IntegerBuffer[I] = concept
+    proc addInt(b: var Self; n: I) {.raises: SerdeFailure.}
+  FloatBuffer = concept
+    proc addFloat(b: var Self; x: float32) {.raises: SerdeFailure.}
+    proc addFloat(b: var Self; x: float64) {.raises: SerdeFailure.}
+
   JsonWriter*[B] = object
-    buf*: B
-    pendingSome: bool
+    # Evaluate the source before the buffer in the two-argument constructor.
     case bound: bool
     of true: input: openArray[char]
     else: discard
+    buf*: B
+    pendingSome: bool
 
-proc writeBool*[B](s: var JsonWriter[B]; x: bool) {.untyped, raises: SerdeFailure.} =
+proc `=copy`[B](dest: var JsonWriter[B]; src: JsonWriter[B]) {.error.}
+
+proc writeBool*[B: JsonBuffer](s: var JsonWriter[B]; x: bool) {.raises: SerdeFailure.} =
   s.pendingSome = false
   s.buf.add(if x: "true" else: "false")
 
-proc writeInt*[B](s: var JsonWriter[B]; x: int64) {.untyped, raises: SerdeFailure.} =
+proc writeInt*[B: IntegerBuffer[int64]](s: var JsonWriter[B]; x: int64) {.raises: SerdeFailure.} =
   s.pendingSome = false
   s.buf.addInt x
 
-proc writeUInt*[B](s: var JsonWriter[B]; x: uint64) {.untyped, raises: SerdeFailure.} =
+proc writeUInt*[B: IntegerBuffer[uint64]](s: var JsonWriter[B]; x: uint64) {.raises: SerdeFailure.} =
   s.pendingSome = false
   s.buf.addInt x
 
-proc writeFloat*[B; F: SomeFloat](s: var JsonWriter[B]; x: F) {.untyped, raises: SerdeFailure.} =
+proc writeFloat*[B: FloatBuffer; F: SomeFloat](s: var JsonWriter[B]; x: F) {.raises: SerdeFailure.} =
   if not (float64(x) > NegInf and float64(x) < Inf): reject(invalidValue, "non-finite float")
   s.pendingSome = false
-  s.buf.addFloat x
+  when F is float32: s.buf.addFloat float32(x)
+  else: s.buf.addFloat float64(x)
 
 include escapechars
 
 iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
   # Don't re-enter the word scanner after every consecutive escape.
   var i = first
-  while i < text.len:
+  while i >= 0 and i < text.len:
     yield i
     inc i
     let run = i
-    while i < text.len:
+    while i >= 0 and i < text.len:
       let c = text[i]
       if c < ' ' or c == '"' or c == '\\': break
       if c >= '\x80': nonAscii = true
@@ -48,163 +62,198 @@ iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
         nonAscii = nonAscii or high
         break
 
-proc appendQuoted[B](buf: var B; text: openArray[char]; first: int; comma, colon: bool; high = false) {.untyped,
-    raises: SerdeFailure.} =
-  # `first` is the first byte requiring escaping, or text.len. For a string
-  # destination reserve once, including punctuation, and fill the new tail.
-  when B is string:
-    var size = text.len + 2 + ord(comma) + ord(colon)
-    var nonAscii = high
-    for i in escapes(text, first, nonAscii):
-      case escapeCode(text[i])
-      of 'u': size += 5
-      else: inc size
-      if size > MaxContainerLen: reject(outOfRange, "JSON string too long")
-    if nonAscii: checkUtf8(text)
-    let start = buf.len
-    if size > MaxContainerLen - start: reject(outOfRange, "JSON document too long")
-    let dst = beginStore(buf, start + size, start)
-    if dst == nil: reject(outOfRange, "cannot grow JSON buffer")
-    var pos = 0
-  else:
-    if high or first < text.len: checkUtf8(text)
-  template put(c: char) =
-    when B is string:
-      dst[pos] = c
-      inc pos
-    else: buf.add c
-  template copyRun(a, b: int) =
-    if b > a:
-      when B is string:
-        copyMem(addr dst[pos], addr text[a], b - a)
-        pos += b - a
-      else: buf.add text.toOpenArray(a, b - 1)
-  if comma: put(',')
-  put('"')
+const MaxEscapeLen = 6 # \u00xx
+
+type EscapeBlock = array[256, char]
+
+func putEscape(dst: var EscapeBlock; pos: int; c: char): int
+    {.inline, requires: pos >= 0 and pos <= 250, ensures: result >= 2 and result <= 256.} =
+  let code = escapeCode(c)
+  dst[pos] = '\\'
+  dst[pos + 1] = code
+  if code == 'u':
+    dst[pos + 2] = '0'
+    dst[pos + 3] = '0'
+    dst[pos + 4] = digits[ord(c) shr 4]
+    dst[pos + 5] = digits[ord(c) and 15]
+    result = pos + 6
+  else: result = pos + 2
+
+proc appendEscaped[B: JsonBuffer](buf: var B; text: openArray[char]; first: int) {.raises: SerdeFailure.} =
+  # Strings expose read-only views. Batch small fragments in local storage;
+  # send long plain runs straight to the destination as borrowed slices.
+  var chunk = default(EscapeBlock)
+  var used = 0
+  template flush() =
+    if used != 0:
+      buf.add chunk.toOpenArray(0, used - 1)
+      used = 0
   var run = 0
   var unused = false
   for i in escapes(text, first, unused):
-    let c = text[i]
-    let code = escapeCode(c)
-    copyRun(run, i)
-    put('\\')
-    put(code)
-    if code == 'u':
-      put('0')
-      put('0')
-      put(digits[ord(c) shr 4])
-      put(digits[ord(c) and 15])
+    if i < 0 or i >= text.len or run < 0 or run > i: reject(outOfRange, "invalid escape offset")
+    # Flush whole runs so neither UTF-8 nor an escape is split across slices.
+    if chunk.len - used < (i - run) + MaxEscapeLen:
+      flush()
+      if i > run: buf.add text.toOpenArray(run, i - 1)
+    else:
+      if used < 0: reject(outOfRange, "invalid escape buffer")
+      for j in run ..< i:
+        if used < 0 or used >= chunk.len: reject(outOfRange, "invalid escape block")
+        chunk[used] = text[j]
+        inc used
+    if used < 0 or used > 250: reject(outOfRange, "invalid escape buffer")
+    used = putEscape(chunk, used, text[i])
     run = i + 1
-  copyRun(run, text.len)
-  put('"')
-  if colon: put(':')
-  when B is string: endStore(buf)
+  flush()
+  if run < text.len: buf.add text.toOpenArray(run, text.high)
 
-proc quoted[B](s: var JsonWriter[B]; text: openArray[char]; comma, colon: bool) {.untyped, raises: SerdeFailure.} =
+proc escapeBody[B: JsonBuffer](buf: var B; text: openArray[char]; first: int; comma,
+    colon: bool) {.raises: SerdeFailure.} =
+  if comma: buf.add ','
+  buf.add '"'
+  if first == text.len: buf.add text
+  else: appendEscaped(buf, text, first)
+  buf.add '"'
+  if colon: buf.add ':'
+
+proc appendQuotedString(buf: var string; text: openArray[char]; first: int; comma, colon: bool;
+    high = false) {.raises: SerdeFailure.} =
+  # `first` is the first byte requiring escaping, or text.len. For a string
+  # destination check the full length, including punctuation, before appending.
+  var size = text.len + 2 + ord(comma) + ord(colon)
+  var nonAscii = high
+  for i in escapes(text, first, nonAscii):
+    if i < 0 or i >= text.len: reject(outOfRange, "invalid escape offset")
+    case escapeCode(text[i])
+    of 'u': size += 5
+    else: inc size
+    if size > MaxContainerLen: reject(outOfRange, "JSON string too long")
+  if nonAscii: checkUtf8(text)
+  let start = buf.len
+  if size > MaxContainerLen - start: reject(outOfRange, "JSON document too long")
+  if start == 0 and size > buf.capacity:
+    buf = newStringOfCap(size)
+    if buf.isOom: reject(outOfRange, "cannot grow JSON buffer")
+  escapeBody(buf, text, first, comma, colon)
+  if buf.isOom or buf.len != start + size: reject(outOfRange, "cannot grow JSON buffer")
+
+proc appendQuoted[B: JsonBuffer](buf: var B; text: openArray[char]; first: int; comma, colon: bool;
+    high = false) {.raises: SerdeFailure.} =
+  when B is string:
+    appendQuotedString(string(buf), text, first, comma, colon, high)
+  else:
+    if high or first < text.len: checkUtf8(text)
+    escapeBody(buf, text, first, comma, colon)
+
+proc quoted[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]; comma, colon: bool) {.raises: SerdeFailure.} =
   var nonAscii = false
   let first = scanRun(text, 0, nonAscii)
   s.pendingSome = false
   appendQuoted(s.buf, text, first, comma, colon, nonAscii)
 
-proc writeChars*[B](s: var JsonWriter[B]; text: openArray[char]) {.untyped, raises: SerdeFailure.} =
+proc writeChars*[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]) {.raises: SerdeFailure.} =
   s.quoted(text, false, false)
 
-proc writeString*[B](s: var JsonWriter[B]; x: string) {.untyped, raises: SerdeFailure.} =
+proc writeString*[B: JsonBuffer](s: var JsonWriter[B]; x: string) {.raises: SerdeFailure.} =
   s.writeChars(x)
 
-proc serialize*[B](s: var JsonWriter[B]; part: TextSpan) {.untyped, raises: SerdeFailure.} =
+proc serialize*[B: JsonBuffer](s: var JsonWriter[B]; part: TextSpan) {.raises: SerdeFailure.} =
   if not s.bound: reject(unsupportedValue, "TextSpan requires a document")
   if not part.fits(s.input.len): reject(invalidValue, "span outside document")
   # Spans are relative: revalidate even if a caller mixed two documents.
   let input = s.input
   s.writeChars(input.slice(part))
 
-proc writePlainText*[B](s: var JsonWriter[B]; text: openArray[char]) {.untyped, raises: SerdeFailure.} =
+proc writePlainText*[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]) {.raises: SerdeFailure.} =
   ## Optional fast path for validated, unescaped TextView bytes.
   s.pendingSome = false
   appendQuoted(s.buf, text, text.len, false, false)
 
-proc writePresence*[B](s: var JsonWriter[B]; present: bool) {.untyped, raises: SerdeFailure.} =
+proc writePresence*[B: JsonBuffer](s: var JsonWriter[B]; present: bool) {.raises: SerdeFailure.} =
   if present: s.pendingSome = true
   elif s.pendingSome: reject(unsupportedValue, "some(none) is ambiguous in JSON")
   else: s.buf.add "null"
 
-proc reserveRoot(buf: var string; count, perItem: int) {.inline.} =
+func reserveRoot(buf: var string; count, perItem: int) {.inline, requires: perItem > 0.} =
   # Only seed a top-level container that normally exceeds inline capacity.
   # Cap estimates to avoid large speculative allocations and keep reused buffers.
   if buf.len == 0 and buf.capacity == capacity(""):
     buf = newStringOfCap(min(count, 4096 div perItem) * perItem)
 
-proc beginSeq*[B](s: var JsonWriter[B]; count: int) {.untyped, raises: SerdeFailure.} =
+proc beginSeq*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
   s.pendingSome = false
   when B is string:
-    if count >= 8: reserveRoot(s.buf, count, 8)
+    if count >= 8: reserveRoot(string(s.buf), count, 8)
   s.buf.add '['
-proc writeElement*[B](s: var JsonWriter[B]; index: int) {.untyped, raises: SerdeFailure.} =
-  if index != 0: s.buf.add ','
-proc endSeq*[B](s: var JsonWriter[B]) {.untyped, raises: SerdeFailure.} = s.buf.add ']'
+proc writeElement*[B: JsonBuffer](s: var JsonWriter[B]; index: ElementPosition) {.raises: SerdeFailure.} =
+  if int(index) != 0: s.buf.add ','
+proc endSeq*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add ']'
 
-proc beginRecord*[B](s: var JsonWriter[B]; count: int) {.untyped, raises: SerdeFailure.} =
+proc beginRecord*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
   s.pendingSome = false
   when B is string:
-    if count >= 3: reserveRoot(s.buf, count, 32)
+    if count >= 3: reserveRoot(string(s.buf), count, 32)
   s.buf.add '{'
-proc writeField*[B](s: var JsonWriter[B]; index: int; name: string) {.untyped, raises: SerdeFailure.} =
-  s.quoted(name, index != 0, true)
+proc writeField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; name: string) {.raises: SerdeFailure.} =
+  s.quoted(name, int(index) != 0, true)
 
-template keyLiteral(name: static[string]): string {.plugin: "keyliteral".}
+template keyLiteral(name: static[string]; witness: typed): string {.plugin: "keyliteral".}
 
-proc appendKey[B](s: var JsonWriter[B]; index: int; fragment: string) {.untyped, raises: SerdeFailure.} =
+proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragment: string) {.raises: SerdeFailure.} =
   if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
   s.pendingSome = false
-  let first = ord(index == 0)
+  let first = ord(int(index) == 0)
+  let key = fragment.toOpenArray(first, fragment.high)
   when B is string:
-    let start = s.buf.len
-    let size = fragment.len - first
-    if size > MaxContainerLen - start: reject(outOfRange, "JSON document too long")
-    let dest = beginStore(s.buf, start + size, start)
-    if dest == nil: reject(outOfRange, "cannot grow JSON buffer")
-    copyMem(dest, readRawData(fragment, first), size)
-    endStore(s.buf)
-  else: s.buf.add fragment.toOpenArray(first, fragment.len - 1)
+    if key.len > MaxContainerLen - string(s.buf).len: reject(outOfRange, "JSON document too long")
+  s.buf.add key
+  when B is string:
+    if string(s.buf).isOom: reject(outOfRange, "cannot grow JSON buffer")
 
-template writeStaticField*[B](s: var JsonWriter[B]; index: int; name: static[string]) {.untyped.} =
+template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; name: static[string]) =
   ## Prequote a schema literal, omitting the comma only at runtime index zero.
-  appendKey(s, index, keyLiteral(name))
+  appendKey(s, index, keyLiteral(name, (B, )))
 
-proc endRecord*[B](s: var JsonWriter[B]) {.untyped, raises: SerdeFailure.} = s.buf.add '}'
-proc namedFields*[B](s: JsonWriter[B]) = discard
+proc endRecord*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add '}'
+func namedFields*[B](s: JsonWriter[B]) = discard
 
-proc writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
+func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
 
-proc writer*[B](input: openArray[char]; buf: sink B): JsonWriter[B] =
-  JsonWriter[B](bound: true, input: input, buf: buf)
+# Only the source view is read-only. Construct a fresh mutable writer at the
+# call site and evaluate each argument exactly once.
+template writer*[B](source: openArray[char]; output: B): JsonWriter[B] =
+  JsonWriter[B](bound: true, input: source, buf: output)
 
-proc finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
+func finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
 
-proc toJson*[T: Serializable[JsonWriter[string]]](value: T): string {.untyped, raises: SerdeFailure.} =
+proc toJson*[T: Serializable[JsonWriter[string]]](value: T): string {.raises: SerdeFailure.} =
   ## Encode one owned JSON document. Text must be UTF-8.
   var s = writer("")
-  result = closed(encode[string, JsonWriter[string], T])(s, value)
+  serialize(s, value)
+  result = s.finishWrite()
 
-proc toJson*[T: Serializable[JsonWriter[string]]](doc: Borrowed[T, char]): string {.untyped, raises: SerdeFailure.} =
+proc toJson*[T: Serializable[JsonWriter[string]]](doc: Borrowed[T, char]): string {.raises: SerdeFailure.} =
   ## Preserve the document context while serializing its TextSpan fields.
   var s = writer(doc.source, "")
-  result = closed(encode[string, JsonWriter[string], T])(s, doc.value)
+  serialize(s, doc.value)
+  result = s.finishWrite()
 
-proc reuse(s: var JsonWriter[string]; output: var string) =
+func reuse(s: var JsonWriter[string]; output: var string) =
   output.setLen(0)
   swap(s.buf, output)
 
-proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value: T) {.untyped, raises: SerdeFailure.} =
+proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value: T) {.raises: SerdeFailure.} =
   ## Replace a separate output buffer. A failed write leaves it empty.
   var s = writer("")
   s.reuse(output)
-  output = closed(encode[string, JsonWriter[string], T])(s, value)
+  serialize(s, value)
+  output = s.finishWrite()
 
 proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; doc: Borrowed[T, char])
-    {.untyped, raises: SerdeFailure.} =
+    {.raises: SerdeFailure.} =
   ## Resolve spans in the document and reuse a separate output buffer.
   var s = writer(doc.source, "")
   s.reuse(output)
-  output = closed(encode[string, JsonWriter[string], T])(s, doc.value)
+  serialize(s, doc.value)
+  output = s.finishWrite()

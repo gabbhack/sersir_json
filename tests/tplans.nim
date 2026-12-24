@@ -81,10 +81,10 @@ when declared(expectedKey):
   let key = ",\r\n \t\"ok\":"
   var pos = 1
   for n in 1 ..< key.len:
-    assert must(expectedKey(key.toOpenArray(0, n - 1), pos, 2, names, 1)) == -1 and pos == 1
-  assert must(expectedKey(key, pos, 2, names, 0)) == -1 and pos == 1
-  assert rejected(expectedKey(key, pos, 1, names, 1)).kind == outOfRange and pos == 1
-  assert must(expectedKey(key, pos, 2, names, 1)) == 1 and pos == key.len
+    assert must(expectedKey(key.toOpenArray(0, n - 1), pos, 2, names, spellingHint(1))) == false and pos == 1
+  assert must(expectedKey(key, pos, 2, names, spellingHint(0))) == false and pos == 1
+  assert rejected(expectedKey(key, pos, 1, names, spellingHint(1))).kind == outOfRange and pos == 1
+  assert must(expectedKey(key, pos, 2, names, spellingHint(1))) and pos == key.len
 for gap in ["\v", "\f", "\x00", "\x1f"]:
   let bad = indented.replace("\t", gap)
   assert rejected(fromJson(bad, Tiny)).kind in {wrongType, invalidSyntax}
