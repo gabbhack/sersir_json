@@ -18,7 +18,9 @@ proc fill(p: var Pressure; reserve: int; capacity = 4096) =
 
 proc produce(p: var Pressure): string {.raises: SerdeFailure.} =
   p.called = true
-  p.fill(8192)
+  # Keep enough for the destination but less than a second 8 KiB bin.
+  p.fill(16384)
+  p.fill(7168, 512)
   if threadOutOfMem(): panic "failed before drain"
   result = p.payload
 
@@ -37,6 +39,19 @@ proc largeFloat(called: var bool): float64 {.raises: SerdeFailure.} =
   if threadOutOfMem(): panic "failed before formatting"
   called = true
   result = 1.7976931348623157e308
+
+const expected = "[1.7976931348623157e+308]"
+
+proc checkBaseline() =
+  # Verify the exact number without pressure first. On ORC, releasing a
+  # shared stream also initializes the collector's root buffer. Do that
+  # before capping free space so the probes isolate writer allocations.
+  let output = newStringStream()
+  var called = false
+  try:
+    let sent = writeJsonArray(output, 1, called, largeFloat)
+    if not called or sent != expected.len or output.data != expected: panic "wrong float JSON"
+  except SerdeFailure: panic "unexpected baseline failure"
 
 proc checkFloat() =
   # Leave room for the stream buffer (8192-byte allocation bin), but not
@@ -57,7 +72,7 @@ proc checkFloat() =
   if not called: panic "failed before producer"
   if refused:
     if output.data.len != 0: panic "wrote invalid number"
-  elif sent != 25 or output.data != "[1.7976931348623157e+308]":
+  elif sent != expected.len or output.data != expected:
     panic "reported success for invalid float JSON"
 
 proc checkReservation() =
@@ -76,6 +91,7 @@ proc checkReservation() =
   refused(writeJsonArray(output, 1, p, produce))
   if p.called or output.data.len != 0: panic "output started without a buffer"
 
+checkBaseline()
 checkDrain()
 checkFloat()
 checkReservation()
