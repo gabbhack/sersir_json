@@ -264,27 +264,27 @@ when not defined(sersirJsonOwnedKeys):
     if first < 0: result = lookup(token, names)
     else: result = lookup(d.input.toOpenArray(first, last), names)
 
-  when declared(plannedIndex):
-    proc nextPlannedField*(d: var ViewReader; index: int; names: openArray[string]; expected: int; plan: openArray[int];
-        canSkip: bool; unknown: var string): int {.raises: SerdeFailure.} =
-      if not d.more(index, '}'): return PlanEnd
-      result = expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected)
-      if result >= 0: return
-      var token = ""
-      let first = d.scanText(true, token)
-      let last = d.pos - 2
-      d.expect(':')
-      if first < 0: result = plannedIndex(token, names, plan)
-      else: result = plannedIndex(d.input.toOpenArray(first, last), names, plan)
-      if result >= 0: return
-      if canSkip:
-        # atPath evaluates its name only if skipValue raises. The input is
-        # immutable, so the slice is still available after any nested skip.
-        atPath(if first < 0: token else: ownedKey(d.input.toOpenArray(first, last))):
-          d.skipValue()
-        return PlanSkipped
-      unknown = if first < 0: move(token) else: ownedKey(d.input.toOpenArray(first, last))
-      result = PlanUnknown
+  proc nextPlannedField*(d: var ViewReader; index: int; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
+      canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+    if not d.more(index, '}'): return PlanEnd()
+    if expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected):
+      return PlanHit(spelling: expected.id)
+    var hit = SpellingHint(found: false)
+    var token = ""
+    let first = d.scanText(true, token)
+    let last = d.pos - 2
+    d.expect(':')
+    if first < 0: hit = plannedIndex(token, names, plan)
+    else: hit = plannedIndex(d.input.toOpenArray(first, last), names, plan)
+    if hit.found: return PlanHit(spelling: hit.id)
+    if canSkip:
+      # atPath evaluates its name only if skipValue raises. The input is
+      # immutable, so the slice is still available after any nested skip.
+      atPath(if first < 0: token else: ownedKey(d.input.toOpenArray(first, last))):
+        d.skipValue()
+      return PlanSkipped()
+    let unknown = if first < 0: move(token) else: ownedKey(d.input.toOpenArray(first, last))
+    result = PlanUnknown(name: ensureMove(unknown))
 
 func checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFailure.} =
   limits.checkLimits()

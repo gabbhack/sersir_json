@@ -16,29 +16,25 @@ when not defined(sersirJsonOwnedKeys):
   func lookup*(key: openArray[char]; names: openArray[string]): FieldKey {.inline.} =
     result = matchField(key, names)
 
-  when declared(plannedIndex):
-    export plannedIndex, PlanEnd, PlanSkipped, PlanUnknown
+  export keys
 
-    func ownedKey*(key: openArray[char]): string =
-      result = ""
-      result.add key
+  func ownedKey*(key: openArray[char]): string =
+    result = ""
+    result.add key
 
-    proc expectedKey*(text: openArray[char]; pos: var int; limit: int;
-        names: openArray[string]; i: int): int {.inline, raises: SerdeFailure.} =
-      # Only ASCII identifiers have hints. Match the entire quoted name and
-      # colon in this slice. No speculative advance or lookahead refill.
-      if i >= 0:
-        let n = names[i].len
-        var start = pos
-        if text.len - start < n + 3: return -1
-        # After a comma, indentation may precede the opening quote.
-        # Stay inside this refill and leave pos unchanged on a miss.
-        if text[start] != '"':
-          while start < text.len and text[start] in {' ', '\t', '\r', '\n'}: inc start
-          if text.len - start < n + 3 or text[start] != '"': return -1
-        if text[start + n + 1] == '"' and text[start + n + 2] == ':' and
-            text.toOpenArray(start + 1, start + n) == names[i].toOpenArray():
-          if n > limit: reject(outOfRange, "string byte limit exceeded")
-          pos = start + n + 3
-          return i
-      result = -1
+  func expectedKey*(text: openArray[char]; pos: var int; limit: int;
+      names: openArray[string]; hint: SpellingHint): bool {.inline, raises: SerdeFailure.} =
+    # Only ASCII identifiers have hints. Match the entire quoted name and
+    # colon in this slice. No speculative advance or lookahead refill.
+    if not hint.found: return false
+    let i = checkedSpelling(hint.id, names.len)
+    let n = names[i].len
+    var start = pos
+    while start < text.len and text[start] in {' ', '\t', '\r', '\n'}: inc start
+    if text.len - start - 3 < n or text[start] != '"': return false
+    if text[start + n + 1] == '"' and text[start + n + 2] == ':' and
+        text.toOpenArray(start + 1, start + n) == names[i].toOpenArray():
+      if n > limit: reject(outOfRange, "string byte limit exceeded")
+      pos = start + n + 3
+      return true
+    result = false
