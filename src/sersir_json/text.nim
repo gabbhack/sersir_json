@@ -7,7 +7,7 @@ else:
   import sersir_json/scan
   export scan
 
-proc checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
+func checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
   if validateUtf8(text) != -1: reject(invalidValue, "invalid UTF-8")
 
 when not defined(sersirJsonOwnedKeys):
