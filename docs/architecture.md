@@ -4,8 +4,16 @@ Sersir defines value codecs, errors, derivation, borrowing and sequence traversa
 This package defines the JSON wire representation and transport. No JSON imports
 in models. Import `sersir` to declare and use models.
 
-- [text](../src/sersir_json/text.nim) defaults to a [scalar loop](../src/sersir_json/scan.nim)
-  with statically checked input and result bounds. `-d:sersirJsonFastScan`
+- [text](../src/sersir_json/text.nim) defaults to a [checked block scanner](../src/sersir_json/scan.nim)
+  with statically checked input and result bounds. On C the first 40 bytes
+  are scalar so a short string inside a long array need not classify and then
+  replay an entire block. The following 32-byte reductions can vectorize.
+  Native keeps an eight-byte prefix and looks up eight byte classes at a time.
+  Both replay the first block containing a delimiter and handle the tail
+  scalarly, excluding high bytes after the delimiter. A longer prefix trades
+  some throughput near a block boundary for less speculation on short tokens;
+  [shortstrings](../bench/shortstrings.nim) measures both sides of the cutoffs.
+  `-d:sersirJsonFastScan`
   opts into [bounded raw loads](../src/sersir_json/fastscan.nim) and SSE2
   on amd64 C for runs of 32 bytes or more. Add `-d:sersirJsonNoSimd` for
   word loads without SSE2. Neither implementation needs padding. Compare

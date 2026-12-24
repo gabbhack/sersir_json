@@ -1,4 +1,4 @@
-## Opt-in optimized scanner. Unlike the checked scalar implementation, this
+## Opt-in optimized scanner. Unlike the checked block implementation, this
 ## module uses raw loads. The caller provides a bounded range. Every wide load
 ## requires at least that many bytes left in the same range, including tails.
 {.feature: "staticContracts".}
