@@ -4,18 +4,19 @@ Sersir defines value codecs, errors, derivation, borrowing and sequence traversa
 This package defines the JSON wire representation and transport. No JSON imports
 in models. Import `sersir` to declare and use models.
 
-- [text](../src/sersir_json/text.nim): scan runs with bounded unaligned
-  loads. On amd64 use the first set bit of the SWAR mask; a borrow may flag
-  a later lane, never an earlier one. The C backend on amd64 uses SSE2 for
-  spans with at least 32 bytes remaining. `-d:sersirJsonNoSimd` keeps SWAR.
-  Neither path needs padding. Only high bytes before the delimiter trigger
-  `validateUtf8`. Other targets can locate the delimiter byte by byte.
+- [text](../src/sersir_json/text.nim) defaults to a [scalar loop](../src/sersir_json/scan.nim)
+  with statically checked input and result bounds. `-d:sersirJsonFastScan`
+  opts into [bounded raw loads](../src/sersir_json/fastscan.nim) and SSE2
+  on amd64 C for runs of 32 bytes or more. Add `-d:sersirJsonNoSimd` for
+  word loads without SSE2. Neither implementation needs padding. Compare
+  both the stop offset and high-byte flag against the scalar oracle in
+  [tscan](../tests/tscan.nim). Only bytes before the delimiter count.
 - [views](../src/sersir_json/views.nim): one reader for owned, retained and
   borrowed reads. With schema plans, look past JSON whitespace for the predicted
   ASCII name, including quotes and colon. Only advance on a full match within
   the current buffer. Match other names via
   `sersir/keys.plannedIndex` after unescaping. A projection or perfect hash
-  never replaces full equality. Older cores can still use `nextKnownField`.
+  never replaces full equality. `nextKnownField` returns a `KnownKey`, not a positional field.
   Aliases map to the same slot. Strict and hook-enabled readers own unknown
   names. Ordinary skips copy plain unknown names only for an error path;
   escaped keys may require decoded storage.
@@ -48,8 +49,9 @@ in models. Import `sersir` to declare and use models.
   size. A whole `readJson` result can occupy the entire input size. A single
   unbounded token can do so too.
 
-The writer drains its fixed 4096-byte buffer incrementally, including when a
-formatted number crosses a block boundary. Underlying stream exceptions
+The writer drains a reusable string in 4096-byte blocks, including when a
+formatted number crosses a block boundary. `Stream.write(string)` on the
+pinned standard library can allocate a temporary copy per drain. Underlying stream exceptions
 become `ioFailure`. No transactional rollback, automatic flush, asynchronous I/O
 or multi-document protocol.
 
