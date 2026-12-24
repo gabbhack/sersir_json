@@ -1,7 +1,11 @@
 import std/unicode
 import sersir/protocol
-import sersir_json/scan
-export scanRun
+when defined(sersirJsonFastScan):
+  import sersir_json/fastscan
+  export fastscan
+else:
+  import sersir_json/scan
+  export scan
 
 proc checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
   if validateUtf8(text) != -1: reject(invalidValue, "invalid UTF-8")
