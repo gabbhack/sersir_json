@@ -32,8 +32,11 @@ in models. Import `sersir` to declare and use models.
   a top-level string if it exceeds the available capacity. Pass plain runs and
   prequoted keys as read-only slices to `add`. Batch short runs and escapes in
   a local 256-byte array; only that array exposes a mutable view. Only
-  validated plain `TextView` ranges bypass re-escaping. The writer holds the source while encoding a borrowed
-  document and checks span bounds. [keyliteral](../src/sersir_json/keyliteral.nim)
+  validated plain `TextView` ranges bypass re-escaping. The writer holds the
+  source while encoding a borrowed document and checks span bounds. The
+  low-level two-argument `writer(source, output)` is a typed template: use
+  `source` and `output` instead of `input` and `buf` for named arguments.
+  It constructs a mutable cursor over a read-only input at the call site. [keyliteral](../src/sersir_json/keyliteral.nim)
   quotes static schema fields at compile time. Skip the leading comma when
   the actual emitted index is zero. Invalid names fail only when emitted.
   Dynamic maps and manually written keys still use normal quoting.
