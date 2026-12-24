@@ -61,9 +61,11 @@ in models. Import `sersir` to declare and use models.
   unbounded token can do so too.
 
 The writer drains a reusable string in 4096-byte blocks, including when a
-formatted number crosses a block boundary. The initial reservation is checked before invoking
-a serializer or producer. `writeData` synchronously consumes the live bytes without
-a temporary NUL-terminated copy. Underlying stream exceptions
+formatted number crosses a block boundary. Check the initial reservation
+before invoking a serializer or producer, and the separate float formatting
+buffer before appending its digits. A failed allocation in either returns
+`outOfRange`. `writeData` synchronously consumes the live bytes without a
+temporary NUL-terminated copy. Underlying stream exceptions
 become `ioFailure`. No transactional rollback, automatic flush, asynchronous I/O
 or multi-document protocol.
 
