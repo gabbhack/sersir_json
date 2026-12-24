@@ -9,9 +9,9 @@ type Pressure = object
   payload: string
   called: bool
 
-proc fill(p: var Pressure; reserve: int) =
+proc fill(p: var Pressure; reserve: int; capacity = 4096) =
   while p.count < p.held.len and getOccupiedMem() < 1_048_576 - reserve:
-    p.held[p.count] = newStringOfCap(4096)
+    p.held[p.count] = newStringOfCap(capacity)
     if p.held[p.count].isOom: break
     inc p.count
   if p.count == p.held.len: panic "expected capped heap"
@@ -33,6 +33,33 @@ proc checkDrain() =
   p.held[1] = ""
   if sent != 4096 or output.data != "[\"" & p.payload & "\"]": panic "wrong chunk"
 
+proc largeFloat(called: var bool): float64 {.raises: SerdeFailure.} =
+  if threadOutOfMem(): panic "failed before formatting"
+  called = true
+  result = 1.7976931348623157e308
+
+proc checkFloat() =
+  # Leave room for the stream buffer (8192-byte allocation bin), but not
+  # the separate formatting scratch. Never commit an OOM marker as digits.
+  let output = newStringStream()
+  var p = default(Pressure)
+  p.fill(16384)
+  # Fine-tune the remaining space with small allocations (64-byte bin).
+  p.fill(8192 + 48, 32)
+  var called, refused = false
+  var sent = -1
+  try: sent = writeJsonArray(output, 1, called, largeFloat)
+  except SerdeFailure as failure:
+    if diagnostic(failure).kind != outOfRange: panic "unexpected error"
+    refused = true
+  p.held[0] = ""
+  p.held[1] = ""
+  if not called: panic "failed before producer"
+  if refused:
+    if output.data.len != 0: panic "wrote invalid number"
+  elif sent != 25 or output.data != "[1.7976931348623157e+308]":
+    panic "reported success for invalid float JSON"
+
 proc checkReservation() =
   var p = default(Pressure)
   let output = newStringStream()
@@ -50,4 +77,5 @@ proc checkReservation() =
   if p.called or output.data.len != 0: panic "output started without a buffer"
 
 checkDrain()
+checkFloat()
 checkReservation()
