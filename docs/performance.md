@@ -116,7 +116,7 @@ Run `SERSIR=/path/to/core bench/twitter.sh` from the adapter root or pass a
 local file as the only argument. This is separate from the offline CI suite.
 The script checks the SHA-256 of the pinned [simdjson input](https://github.com/simdjson/simdjson/blob/db20beb3464565ef4a7382d54e3f1498d14406c4/jsonexamples/twitter.json),
 builds both release backends, compares their bytes and independently checks
-JSON equality using Python. The identically named [Serde file](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/data/twitter.json)
+JSON equality using Nimony's `std/json` ([checker](../bench/checktwitter.nim)). The identically named [Serde file](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/data/twitter.json)
 differs in 177 integer values. For example, the first status ID is
 `505874924095815681` here, not `505874924095815700`.
 

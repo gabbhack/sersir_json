@@ -20,9 +20,5 @@ for backend in c n; do
   "$tmp/twitter-$backend" "$tmp/input.json" "$tmp/$backend.json"
 done
 cmp "$tmp/c.json" "$tmp/n.json"
-python3 - "$tmp/input.json" "$tmp/c.json" <<'PY'
-import json, sys
-with open(sys.argv[1], 'rb') as src, open(sys.argv[2], 'rb') as dst:
-    if json.load(src) != json.load(dst):
-        sys.exit('Twitter output differs from input')
-PY
+"${NIMONY:-nimony}" --silentMake c --nimcache:"$tmp/check-cache" -o:"$tmp/check" bench/checktwitter.nim
+"$tmp/check" "$tmp/input.json" "$tmp/c.json"

@@ -12,13 +12,9 @@ permissions:
 
 jobs:
   verify:
-    name: ${{ matrix.mode }}
+    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["latest","bench"]' || '["pinned"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -32,12 +28,8 @@ jobs:
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony
         with:
-          track: ${{ matrix.mode == 'latest' && 'latest' || 'pinned' }}
+          track: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}
       - name: Check adapter-first Pnak installation
-        if: matrix.mode == 'pinned'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: sersir_json/tests/pnak.sh
-      - if: matrix.mode != 'bench'
-        run: sersir/tools/ci.sh test sersir_json
-      - if: matrix.mode == 'bench'
-        run: sersir/tools/ci.sh bench sersir_json | tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash
+      - run: sersir/tools/ci.sh test sersir_json
