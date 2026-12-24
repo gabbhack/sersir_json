@@ -11,13 +11,17 @@ func classify(c: char): uint8 {.inline.} =
 
 when defined(nimNativeBackend):
   # No auto-vectorizer here. Classify eight bytes with a small constant table.
+  const Prefix = 8
   const BlockSize = 8
   func classes(): array[256, uint8] =
     result = default(array[256, uint8])
     for i in 0 .. 255: result[i] = classify(char(i))
   const flags = classes()
 else:
-  const BlockSize = 64
+  # Runs inside arrays often end a few bytes past the native prefix.
+  # Keep those scalar and limit the cost of replaying the first block.
+  const Prefix = 40
+  const BlockSize = 32
 
 func scanRun*(text: openArray[char]; first: int; nonAscii: var bool): int
     {.requires: first >= 0 and first <= text.len,
@@ -34,7 +38,6 @@ func scanRun*(text: openArray[char]; first: int; nonAscii: var bool): int
 
   # In a stream, even a short run can have a whole refill behind it.
   # Stop at an early escape or quote without scanning a whole block.
-  const Prefix = 8
   if first <= text.len - Prefix:
     for j in first ..< first + Prefix: visit(j)
     start += Prefix

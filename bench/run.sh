@@ -14,6 +14,7 @@ for backend in c n; do
   run strings "$backend" -d:sersirJsonOwnedKeys
   echo "backend=$backend keys=slice"
   run strings "$backend"
+  run shortstrings "$backend"
   run hotpaths "$backend"
   run records "$backend"
 done

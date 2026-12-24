@@ -18,7 +18,7 @@ proc compare(text: openArray[char]; first: int) =
 
 # Offset each slice and vary the prefix before the first full block. Neither
 # bytes before first nor high bytes beyond the first stop may affect the flag.
-for n in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 71, 72, 73, 127, 128, 129, 135, 136, 137]:
+for n in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 39, 40, 41, 63, 64, 65, 71, 72, 73, 103, 104, 105, 127, 128, 129, 135, 136, 137]:
   let first = n mod 7
   var text = repeat("\x80", first + 1) & repeat("a", n) & "\""
   let last = first + n
@@ -35,7 +35,7 @@ for n in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 71, 72, 73, 127, 12
     text[i + 1] = 'a'
 
 # Preserve high bytes from previous blocks when replaying the final block.
-for split in [7, 8, 9, 15, 16, 17, 63, 64, 65, 71, 72, 73, 127, 128, 129, 135, 136, 137]:
+for split in [7, 8, 9, 15, 16, 17, 39, 40, 41, 63, 64, 65, 71, 72, 73, 103, 104, 105, 127, 128, 129, 135, 136, 137]:
   for stop in ['"', '\\', '\0', '\x1f']:
     compare("\x80" & repeat("a", split - 1) & $stop & repeat("b", 128), 0)
     compare(repeat("a", split) & $stop & repeat("\x80", 128), 0)
