@@ -41,7 +41,9 @@ func scanRun*(text: openArray[char]; first: int; nonAscii: var bool): int
   if first <= text.len - Prefix:
     for j in first ..< first + Prefix: visit(j)
     start += Prefix
-  while start >= first and start <= text.len - BlockSize:
+  # Only speculate after consuming the prefix. On C a full block may fit
+  # even when fewer than Prefix bytes remain.
+  while start > first and start <= text.len - BlockSize:
     when defined(nimNativeBackend):
       let mask = flags[ord(text[start])] or flags[ord(text[start + 1])] or
           flags[ord(text[start + 2])] or flags[ord(text[start + 3])] or
