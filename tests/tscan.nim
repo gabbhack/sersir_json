@@ -1,27 +1,41 @@
-## Differential oracle for the optional optimized scanner. A byte after the
-## first delimiter must affect neither the offset nor the high-byte flag.
+## Independent scalar oracle for the checked blocks and optional raw scanner.
 import std/[assertions, strutils]
 import sersir_json/[scan, fastscan]
 
 proc compare(text: openArray[char]; first: int) =
-  var plain = true
-  var fast = false
+  var expected = first
+  var high = false
+  while expected < text.len:
+    let c = text[expected]
+    if c < ' ' or c == '"' or c == '\\': break
+    if c >= '\x80': high = true
+    inc expected
+  var plain = not high
+  var fast = not high
   let stop = scan.scanRun(text, first, plain)
-  assert fastscan.scanRun(text, first, fast) == stop
-  assert fast == plain
+  assert stop == expected and plain == high
+  assert fastscan.scanRun(text, first, fast) == expected and fast == high
 
-for n in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127]:
-  var text = repeat("a", n + 2)
-  text[0] = '\x80'
-  text[n + 1] = '"'
-  compare(text, n + 1)
+# Offset each slice and vary the prefix before the first full block. Neither
+# bytes before first nor high bytes beyond the first stop may affect the flag.
+for n in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]:
   let first = n mod 7
-  for i in first ..< n:
+  var text = repeat("\x80", first + 1) & repeat("a", n) & "\""
+  let last = first + n
+  compare(text, text.len)
+  compare(text.toOpenArray(1, last), first)
+  for i in first ..< last:
     for code in 0 .. 255:
       text[i + 1] = char(code)
-      compare(text.toOpenArray(1, n), first)
-      if i + 1 < n:
+      compare(text.toOpenArray(1, last), first)
+      if i + 1 < last:
         text[i + 2] = '\x80'
-        compare(text.toOpenArray(1, n), first)
+        compare(text.toOpenArray(1, last), first)
         text[i + 2] = 'a'
     text[i + 1] = 'a'
+
+# Preserve high bytes from previous blocks when replaying the final block.
+for split in [7, 8, 9, 63, 64, 65, 127, 128, 129]:
+  for stop in ['"', '\\', '\0', '\x1f']:
+    compare("\x80" & repeat("a", split - 1) & $stop & repeat("b", 128), 0)
+    compare(repeat("a", split) & $stop & repeat("\x80", 128), 0)
