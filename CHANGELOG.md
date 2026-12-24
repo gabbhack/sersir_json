@@ -2,7 +2,7 @@
 
 - Require Sersir Protocol 3. Upgrade the core and adapter together. Live
   cursors and writers are move-only. The wire representation is unchanged.
-- Use checked scalar scanning by default and opt into raw loads with
+- Use checked block scanning by default and opt into raw loads with
   `-d:sersirJsonFastScan`. Use slices for quoting and stream buffers for I/O.
 
 - Use optional schema plans for key matching, ordinary unknown-field skips

@@ -200,7 +200,8 @@ proc writeField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; nam
 
 template keyLiteral(name: static[string]; witness: typed): string {.plugin: "keyliteral".}
 
-proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragment: string) {.raises: SerdeFailure.} =
+proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragment: string) {.inline,
+    raises: SerdeFailure.} =
   if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
   s.pendingSome = false
   let first = ord(int(index) == 0)

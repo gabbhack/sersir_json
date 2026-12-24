@@ -73,6 +73,16 @@ for text in ["""{"id":7,"ok":true}""", """{ "ok":true, "id" : 7 }""",
   assert must(fromJson(text, Tiny)).id == 7 and must(readJson(newStringStream(text), Tiny)).ok
   assert must(fromJsonView(text, Tiny)).ok
 assert rejected(fromJson("""{"id":7,"ok":true,"id":1}""", Tiny)).kind == duplicateField
+# Resume prediction after an escaped hit and a skipped value. Both the
+# lookup path and the predicted path must account for each item exactly once.
+let mixed = """{"\u0069d":7,"extra/~":[1],"ok":true}"""
+let mixedLimits = DecodeLimits(maxItems: 3, maxTotalItems: 4)
+assert must(fromJson(mixed, Tiny, mixedLimits)).ok
+assert rejected(fromJson(mixed, Tiny, DecodeLimits(maxTotalItems: 3))).kind == outOfRange
+assert rejected(fromJson(mixed.replace("true", "null"), Tiny)).path == "/ok"
+let wrong = """{"id":7,"bad\u002f~":[0,],"ok":true}"""
+assert rejected(fromJson(wrong, Tiny)).path == "/bad~1~0"
+
 let valid = """{"id":7,"ok":true}"""
 let indented = "{\"id\":7,\r\n \t\"ok\": true}"
 when declared(expectedKey):
