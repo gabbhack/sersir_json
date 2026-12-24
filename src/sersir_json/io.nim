@@ -284,6 +284,7 @@ proc addFloat*[F: SomeFloat](b: var Output; n: F) {.raises: SerdeFailure.} =
   b.number.setLen(0)
   when F is float32: b.number.addFloat float32(n)
   else: b.number.addFloat float64(n)
+  if b.number.isOom: reject(outOfRange, "cannot format JSON number")
   # Snapshot the COW string before taking a mutable reference to b.
   let digits = b.number
   b.add(digits)
