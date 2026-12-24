@@ -339,6 +339,10 @@ proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedes
   d.finishRead()
   result = ensureMove(value)
 
+# Select the library constructor before introducing the model's overloads.
+type Wrap[T] = proc(input: openArray[char]; value: sink T): Borrowed[T, char] {.nimcall.}
+func document[T](): Wrap[T] {.inline.} = sersir.borrowed[char, T]
+
 proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
     limits = DefaultDecodeLimits): Borrowed[T,
     char] {.raises: SerdeFailure.} =
@@ -347,7 +351,7 @@ proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t:
   var d = ViewReader(input: input, limits: limits, mode: readSpans)
   let value = deserialize(d, T)
   d.finishRead()
-  result = borrowed(input, ensureMove(value))
+  result = document[T]()(input, ensureMove(value))
 
 proc borrowJsonString*(input: openArray[char]; limits = DefaultDecodeLimits): openArray[char] {.readonlyView,
     raises: SerdeFailure.} =

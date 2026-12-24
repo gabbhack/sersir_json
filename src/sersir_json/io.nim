@@ -244,10 +244,18 @@ proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T];
   d.finishRead()
   result = n
 
+func checkBuffer(b: Output) {.raises: SerdeFailure.} =
+  # A failed reservation can return a non-empty sentinel. Never expose it
+  # as a prefix, or invoke a serializer/producer before checking it.
+  if b.buf.isOom: reject(outOfRange, "cannot allocate stream buffer")
+
 proc drain(b: var Output) {.raises: SerdeFailure.} =
   if b.buf.len == 0: return
   if b.stream.writeDataImpl == nil: reject(ioFailure, "stream does not support writes")
-  try: b.stream.write(b.buf)
+  # Stream.write(string) may allocate a NUL-terminated copy. On failure it
+  # can pass a sentinel with the original length. Use only the live bytes;
+  # writeData consumes them synchronously, before the buffer is reused.
+  try: b.stream.writeData(readRawData(b.buf), b.buf.len)
   except: reject(ioFailure, "stream write failed")
   b.sent += b.buf.len
   b.buf.setLen(0)
@@ -255,7 +263,7 @@ proc drain(b: var Output) {.raises: SerdeFailure.} =
 proc add*(b: var Output; c: char) {.inline, raises: SerdeFailure.} =
   let before = b.buf.len
   b.buf.add c
-  if b.buf.len == before: reject(outOfRange, "cannot grow stream buffer")
+  if b.buf.isOom or b.buf.len != before + 1: reject(outOfRange, "cannot grow stream buffer")
   if b.buf.len == chunk: b.drain()
 
 proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
@@ -264,7 +272,7 @@ proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
     let last = min(text.len - first, chunk - b.buf.len) + first
     let expected = b.buf.len + (last - first)
     b.buf.add text.toOpenArray(first, last - 1)
-    if b.buf.len != expected: reject(outOfRange, "cannot grow stream buffer")
+    if b.buf.isOom or b.buf.len != expected: reject(outOfRange, "cannot grow stream buffer")
     first = last
     if b.buf.len == chunk: b.drain()
 
@@ -287,12 +295,14 @@ proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
 proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.raises: SerdeFailure.} =
   ## Byte count on success. A failing write may leave a prefix in the stream.
   var s = writer(Output(stream: output))
+  s.buf.checkBuffer()
   serialize(s, value)
   result = s.finishWrite()
 
 proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T,
     char]): int {.raises: SerdeFailure.} =
   var s = writer(doc.source, Output(stream: output))
+  s.buf.checkBuffer()
   serialize(s, doc.value)
   result = s.finishWrite()
 
@@ -300,6 +310,7 @@ proc writeJsonArray*[T: Serializable[JsonWriter[Output]]; C](output: Stream; cou
     produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.raises: SerdeFailure.} =
   ## Stream a known number of items. No seq[T] or whole-document buffer.
   var s = writer(Output(stream: output))
+  s.buf.checkBuffer()
   if count < 0: reject(invalidValue, "negative item count")
   s.beginSeq(count)
   for i in 0 ..< count:

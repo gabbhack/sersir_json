@@ -165,7 +165,7 @@ except SerdeFailure as e: panic diagnostic(e).message
 - `readJson(stream, T)` decodes one complete message through EOF. `writeJson(stream, value)`
   writes one message and returns the byte count. Both leave the stream open.
 - `readJsonArray` and `writeJsonArray` keep only the current item, not a `seq`.
-  They use Sersir's `readSeries` / `writeSeries`. Producers supply an exact count.
+  The adapter traverses the array directly. Producers supply an exact count.
   Readers return the number of items; writers return bytes. No input borrowing
   from a refill buffer. More detail in [architecture](docs/architecture.md).
 - A stream may already contain a prefix on error. Earlier consumer effects stand.
