@@ -25,6 +25,19 @@ func scanRun*(text: openArray[char]; first: int; nonAscii: var bool): int
   ## Return the exclusive end; high bytes after the delimiter do not count.
   var seen = 0
   var start = first
+  template visit(i: int) =
+    let c = text[i]
+    if c < ' ' or c == '"' or c == '\\':
+      nonAscii = seen >= 128
+      return i
+    seen = seen or ord(c)
+
+  # In a stream, even a short run can have a whole refill behind it.
+  # Stop at an early escape or quote without scanning a whole block.
+  const Prefix = 8
+  if first <= text.len - Prefix:
+    for j in first ..< first + Prefix: visit(j)
+    start += Prefix
   while start >= first and start <= text.len - BlockSize:
     when defined(nimNativeBackend):
       let mask = flags[ord(text[start])] or flags[ord(text[start + 1])] or
@@ -41,11 +54,6 @@ func scanRun*(text: openArray[char]; first: int; nonAscii: var bool): int
     if (mask and Stop) != 0: break
     seen = seen or int(mask)
     start += BlockSize
-  for i in start ..< text.len:
-    let c = text[i]
-    if c < ' ' or c == '"' or c == '\\':
-      nonAscii = seen >= 128
-      return i
-    seen = seen or ord(c)
+  for i in start ..< text.len: visit(i)
   nonAscii = seen >= 128
   result = text.len

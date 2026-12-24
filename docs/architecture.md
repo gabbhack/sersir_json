@@ -5,7 +5,8 @@ This package defines the JSON wire representation and transport. No JSON imports
 in models. Import `sersir` to declare and use models.
 
 - [text](../src/sersir_json/text.nim) defaults to a [checked block scanner](../src/sersir_json/scan.nim)
-  with statically checked input and result bounds. On C the loop reduces 64
+  with statically checked input and result bounds. After an eight-byte scalar
+  prefix for short runs and dense escapes, the C loop reduces 64
   bytes at a time so the compiler can vectorize it. Native looks up eight
   byte classes at a time. Both use a scalar loop for the tail and the first
   block containing a delimiter, without counting high bytes after it.
