@@ -191,10 +191,11 @@ beside this repository and run from the adapter root:
 ```sh
 export SERSIR=../sersir NIMONY=../nimony/bin/nimony
 "$SERSIR/tools/ci.sh" test .
-"$SERSIR/tools/ci.sh" bench .
+"$SERSIR/tools/ci.sh" bench .  # manual only, on a stable host
 tests/pnak.sh
 ```
 
 `tests/pnak.sh` installs the adapter at the local Git `HEAD` in a fresh
 project. It fetches Sersir from GitHub, checks its revision against the
-core checkout and runs the record benchmark using only Pnak's paths.
+core checkout and verifies a standalone record reader and writer using only
+Pnak's paths. The test checks that skipping long unknown keys does not allocate.
