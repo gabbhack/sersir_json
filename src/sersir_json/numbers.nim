@@ -44,19 +44,6 @@ proc integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
   let first = d.firstDigit()
   var i = first
   var n = 0'u64
-  when defined(amd64) or defined(i386) or defined(littleEndian):
-    # Check eight ASCII digits together: subtract '0' and add 0x80 - (ord('9')+1).
-    # The first out-of-range byte sets a high bit in at least one result.
-    # Fold the little-endian lanes into four pairs, then two groups of four.
-    if d.input.len - i >= 8:
-      var word = 0'u64
-      copyMem(addr word, addr d.input[i], 8)
-      let x = word - 0x3030303030303030'u64
-      if ((x or (word + 0x4646464646464646'u64)) and 0x8080808080808080'u64) == 0:
-        let pairs = ((x * 10'u64) + (x shr 8)) and 0x00ff00ff00ff00ff'u64
-        let quads = ((pairs * 100'u64) + (pairs shr 16)) and 0x0000ffff0000ffff'u64
-        n = (quads and 0xffff'u64) * 10000'u64 + (quads shr 32)
-        i += 8
   accumulate(d.input, i, n)
   d.pos = i
   if i < d.input.len and d.input[i] in {'.', 'e', 'E'}:
@@ -68,8 +55,10 @@ proc integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
     if negative: reject(outOfRange, "negative unsigned integer")
     if i - first >= 20:
       const largest = "18446744073709551615"
-      if i - first > 20 or cmpMem(addr d.input[first], readRawData(largest), 20) > 0:
-        reject(outOfRange, "integer outside uint64")
+      if i - first > largest.len: reject(outOfRange, "integer outside uint64")
+      for j in 0 ..< largest.len:
+        if d.input[first + j] < largest[j]: break
+        if d.input[first + j] > largest[j]: reject(outOfRange, "integer outside uint64")
     result = n
   else:
     if i - first > 19 or n > uint64(high(int64)):

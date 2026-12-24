@@ -22,6 +22,9 @@ type
       copyEscapes: bool
     else: discard
 
+proc `=copy`(dest: var ViewReader; src: ViewReader) {.error.}
+proc `=dup`(src: ViewReader): ViewReader {.error.}
+
 func len*(v: TextView): int = v.count
 func sharesInput*(v: TextView): bool =
   ## A range of the original text, not a decoded string. Inline strings copy.
@@ -106,7 +109,7 @@ func unescape(c: char): char {.inline.} =
 proc escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var int) {.raises: SerdeFailure.} =
   # Batch ordinary runs and short escapes, flushing only for Unicode escapes
   # and full blocks. Validate UTF-8 before consuming the next escape.
-  var buf {.noinit.}: array[512, char]
+  var buf = default(array[512, char])
   var used = 0
   template flush() =
     if keep and used > 0: decoded.add buf.toOpenArray(0, used - 1)
@@ -300,7 +303,7 @@ proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedes
   var d = ViewReader(input: input, limits: limits, retained: false)
   let value = deserialize(d, T)
   d.finishRead()
-  result = value
+  result = ensureMove(value)
 
 proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedesc[T];
     copyEscapes = true; limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
@@ -311,7 +314,7 @@ proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedes
   var d = ViewReader(input: input, limits: limits, retained: true, backing: backing, copyEscapes: copyEscapes)
   let value = deserialize(d, T)
   d.finishRead()
-  result = value
+  result = ensureMove(value)
 
 proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
     limits = DefaultDecodeLimits): Borrowed[T,
@@ -321,7 +324,7 @@ proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t:
   var d = ViewReader(input: input, limits: limits, lend: true, retained: false)
   let value = deserialize(d, T)
   d.finishRead()
-  result = borrowed(input, value)
+  result = borrowed(input, ensureMove(value))
 
 proc borrowJsonString*(input: openArray[char]; limits = DefaultDecodeLimits): openArray[char] {.readonlyView,
     raises: SerdeFailure.} =
