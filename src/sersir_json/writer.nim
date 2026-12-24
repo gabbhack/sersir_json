@@ -165,7 +165,7 @@ proc writePresence*[B: JsonBuffer](s: var JsonWriter[B]; present: bool) {.raises
   elif s.pendingSome: reject(unsupportedValue, "some(none) is ambiguous in JSON")
   else: s.buf.add "null"
 
-proc reserveRoot(buf: var string; count, perItem: int) {.inline.} =
+func reserveRoot(buf: var string; count, perItem: int) {.inline.} =
   # Only seed a top-level container that normally exceeds inline capacity.
   # Cap estimates to avoid large speculative allocations and keep reused buffers.
   if buf.len == 0 and buf.capacity == capacity(""):

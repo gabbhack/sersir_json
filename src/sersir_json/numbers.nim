@@ -1,11 +1,11 @@
 ## JSON number grammar and typed conversion. Included by views.nim so even
 ## skipped tokens and numbers split across stream reads share this grammar.
-proc digits(d: var ViewReader) {.raises: SerdeFailure.} =
+func digits(d: var ViewReader) {.raises: SerdeFailure.} =
   let first = d.pos
   while d.pos < d.input.len and d.input[d.pos] in {'0'..'9'}: inc d.pos
   if d.pos == first: reject(invalidSyntax, "expected digit")
 
-proc firstDigit(d: var ViewReader): int {.inline, raises: SerdeFailure.} =
+func firstDigit(d: var ViewReader): int {.inline, raises: SerdeFailure.} =
   # The caller has seen a minus or a digit.
   if d.input[d.pos] == '-': inc d.pos
   let i = d.pos
@@ -14,7 +14,7 @@ proc firstDigit(d: var ViewReader): int {.inline, raises: SerdeFailure.} =
     reject(invalidSyntax, "leading zero")
   result = i
 
-proc suffix(d: var ViewReader) {.raises: SerdeFailure.} =
+func suffix(d: var ViewReader) {.raises: SerdeFailure.} =
   if d.pos < d.input.len and d.input[d.pos] == '.':
     inc d.pos
     d.digits()
@@ -23,7 +23,7 @@ proc suffix(d: var ViewReader) {.raises: SerdeFailure.} =
     if d.pos < d.input.len and d.input[d.pos] in {'+', '-'}: inc d.pos
     d.digits()
 
-proc number(d: var ViewReader) {.raises: SerdeFailure.} =
+func number(d: var ViewReader) {.raises: SerdeFailure.} =
   discard d.firstDigit()
   d.digits()
   d.suffix()
@@ -37,7 +37,7 @@ template accumulate(input: openArray[char]; i: var int; n: var uint64) =
     n = n * 10'u64 + digit
     inc i
 
-proc integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: SerdeFailure.} =
+func integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: SerdeFailure.} =
   let c = d.peek()
   if c notin {'-', '0'..'9'}: reject(wrongType, "expected integer")
   let negative = c == '-'
@@ -66,10 +66,10 @@ proc integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
       reject(outOfRange, "integer outside int64")
     result = if negative: -int64(n) else: int64(n)
 
-proc readInt*(d: var ViewReader): int64 {.raises: SerdeFailure.} = d.integer(int64)
-proc readUInt*(d: var ViewReader): uint64 {.raises: SerdeFailure.} = d.integer(uint64)
+func readInt*(d: var ViewReader): int64 {.raises: SerdeFailure.} = d.integer(int64)
+func readUInt*(d: var ViewReader): uint64 {.raises: SerdeFailure.} = d.integer(uint64)
 
-proc readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: SerdeFailure.} =
+func readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: SerdeFailure.} =
   if d.peek() notin {'-', '0'..'9'}: reject(wrongType, "expected number")
   let start = d.pos
   let first = d.firstDigit()
