@@ -44,3 +44,11 @@ for split in [7, 8, 9, 15, 16, 17, 39, 40, 41, 63, 64, 65, 71, 72, 73, 103, 104,
 # when the scalar prefix is entirely ASCII.
 for split in [16, 17, 72, 73, 136, 137]:
   compare(repeat("a", 8) & "\x80" & repeat("b", split - 9) & "\"" & repeat("c", 128), 0)
+
+# On C the first full block starts at 40, not 8. Force a clean first block
+# and a delimiter inside the next one, well before the end of the buffer.
+for split in [72, 73, 104, 105, 136, 137]:
+  compare(repeat("a", 40) & "\x80" & repeat("b", split - 41) & "\"" & repeat("c", 128), 0)
+
+for remaining in 32 .. 39:
+  compare("ab\"" & repeat(" ", remaining - 3), 0)

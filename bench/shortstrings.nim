@@ -33,3 +33,15 @@ for n in [7, 8, 10, 20, 36, 39, 40, 41, 71, 72, 73, 256]:
   measure("fromJson/" & $n, count, readItems)
   measure("borrowed/" & $n, count, readViews, noAlloc = true)
   measure("readJson/" & $n, count, streamItems)
+
+# A closing quote before trailing whitespace: on C a block (32) may fit
+# even when there is too little input left for the scalar prefix (40).
+proc readTail(): int =
+  try:
+    result = fromJson(wire, string).len
+  except SerdeFailure as e: panic diagnostic(e).message
+
+for remaining in [31, 32, 33, 36, 39, 40, 41]:
+  wire = "\"ab\"" & repeat(" ", remaining - 3)
+  if readTail() != 2: panic "wrong tail"
+  measure("tail/" & $remaining, 25000, readTail)
