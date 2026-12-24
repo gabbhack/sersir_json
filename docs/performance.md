@@ -1,7 +1,7 @@
 # Schema plans and string scanning
 
 The numbers below describe historical revisions, **not** the Protocol 3
-scalar default. For current measurements compare the default build to
+checked default. For current measurements compare the default build to
 `-d:sersirJsonFastScan` and to `-d:sersirJsonFastScan -d:sersirJsonNoSimd`.
 
 ## Setup
