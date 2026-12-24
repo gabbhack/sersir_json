@@ -61,8 +61,9 @@ in models. Import `sersir` to declare and use models.
   unbounded token can do so too.
 
 The writer drains a reusable string in 4096-byte blocks, including when a
-formatted number crosses a block boundary. `Stream.write(string)` on the
-pinned standard library can allocate a temporary copy per drain. Underlying stream exceptions
+formatted number crosses a block boundary. The initial reservation is checked before invoking
+a serializer or producer. `writeData` synchronously consumes the live bytes without
+a temporary NUL-terminated copy. Underlying stream exceptions
 become `ioFailure`. No transactional rollback, automatic flush, asynchronous I/O
 or multi-document protocol.
 
