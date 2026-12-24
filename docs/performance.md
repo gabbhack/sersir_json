@@ -116,7 +116,9 @@ Run `SERSIR=/path/to/core bench/twitter.sh` from the adapter root or pass a
 local file as the only argument. This is separate from the offline CI suite.
 The script checks the SHA-256 of the pinned [simdjson input](https://github.com/simdjson/simdjson/blob/db20beb3464565ef4a7382d54e3f1498d14406c4/jsonexamples/twitter.json),
 builds both release backends, compares their bytes and independently checks
-JSON equality using Python. The identically named [Serde file](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/data/twitter.json)
+UTF-8 and [strict JSON syntax](../bench/strictjson.nim) on both documents before
+[comparing values](../bench/checktwitter.nim) with Nimony's `std/json`. Neither
+check uses the adapter. The identically named [Serde file](https://github.com/serde-rs/json-benchmark/blob/17b13dd2d7a5e5fdd5594e847077932f955b5e2b/data/twitter.json)
 differs in 177 integer values. For example, the first status ID is
 `505874924095815681` here, not `505874924095815700`.
 
@@ -229,7 +231,7 @@ Allocations per `writeJson` of an ASCII string, including a fresh
 | 64, 4095, 4096, 4097, 8192 | 2 | 3 |
 | 32768 | 4 | 5 |
 
-The [streamwrite fixture](https://github.com/gabbhack/sersir/blob/1d5d9187798ff88d82a9ce7a83535dbb105869ac/bench/compile/streamwrite.nim)
+The [streamwrite fixture](https://github.com/gabbhack/sersir/blob/f9195fbcdc97cd7def890bed72a27363904539be/bench/compile/streamwrite.nim)
 checks the output before measuring. Core/JSON `0377f7d`/`43afa65` vs
 `7cc0fd7`/`cc1e8fd` and `7cc0fd7`/`ee57074`; Nimony `e5cbbd77`, release,
 counted atomic ARC. Counts agreed across two alternating pairs per comparison

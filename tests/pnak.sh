@@ -16,8 +16,7 @@ if [ "$actual" != "$expected" ]; then
   exit 1
 fi
 
-# Use only nimony.paths from Pnak. The fixture requires the planned API and
-# checks that skipping eight long unknown keys makes no heap allocations.
-bench="deps/${adapter##*/}/bench"
-cp "$bench/records.nim" "$bench/measure.nim" "$bench/counted.nim" .
-"$compiler" --silentMake c -r -d:release -d:nimTypeNames --mm:./counted.nim records.nim
+# No --path overrides: the installed consumer must work with Pnak's paths.
+cp "$adapter/tests/installed.nim" .
+cp "$adapter/bench/counted.nim" .
+"$compiler" --silentMake c -r -d:release -d:nimTypeNames --mm:./counted.nim installed.nim
