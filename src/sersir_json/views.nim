@@ -40,14 +40,14 @@ func `$`*(v: TextView): string =
 func textView*(text: sink string): TextView =
   result = TextView(count: text.len, text: text)
 
-proc serialize*[S: Serializer](s: var S; v: TextView) {.untyped, raises: SerdeFailure.} =
-  when compiles(s.writePlainText(v.chars)):
-    if v.shared:
-      # Only scanText can construct a shared view. No escapes, controls,
-      # unvalidated bytes or surrounding quotes are present in this range.
-      s.writePlainText(v.chars)
-      return
-  serialize(s, v.chars)
+proc writePlainText[S: Serializer](s: var S; text: openArray[char]) {.raises: SerdeFailure.} =
+  serialize(s, text)
+
+proc serialize*[S: Serializer](s: var S; v: TextView) {.raises: SerdeFailure.} =
+  # Only scanText can construct a shared view. No escapes, controls,
+  # unvalidated bytes or surrounding quotes are present in this range.
+  if v.shared: s.writePlainText(v.chars)
+  else: serialize(s, v.chars)
 
 proc peek(d: var ViewReader): char {.inline.} =
   while d.pos < d.input.len:
@@ -204,16 +204,21 @@ proc readString*(d: var ViewReader): string {.raises: SerdeFailure.} =
   let first = d.scanText(true, result)
   if first >= 0: result.add d.input.toOpenArray(first, d.pos - 2)
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextView]): TextView {.untyped, raises: SerdeFailure.} =
-  when D is ViewReader:
-    if d.retained:
-      var token = ""
-      let first = d.scanText(d.copyEscapes, token)
-      if first >= 0:
-        return TextView(shared: true, text: d.backing, first: first, count: d.pos - first - 1)
-      if not d.copyEscapes: reject(unsupportedValue, "escaped text requires a copy")
-      return textView(move(token))
+proc readTextView[D: Deserializer](d: var D): TextView {.raises: SerdeFailure.} =
+  textView(d.readString())
+
+proc readTextView*(d: var ViewReader): TextView {.raises: SerdeFailure.} =
+  if d.retained:
+    var token = ""
+    let first = d.scanText(d.copyEscapes, token)
+    if first >= 0:
+      return TextView(shared: true, text: d.backing, first: first, count: d.pos - first - 1)
+    if not d.copyEscapes: reject(unsupportedValue, "escaped text requires a copy")
+    return textView(move(token))
   result = textView(d.readString())
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextView]): TextView {.raises: SerdeFailure.} =
+  result = d.readTextView()
 
 proc readBool*(d: var ViewReader): bool {.raises: SerdeFailure.} =
   case d.peek()
@@ -289,29 +294,34 @@ proc validateScalar*(input: openArray[char]; limits = DefaultDecodeLimits) {.rai
   d.finishRead()
 
 proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
-    limits = DefaultDecodeLimits): T {.untyped,
-    raises: SerdeFailure.} =
+    limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Read owned values. Do not retain input or accept span requests.
   checkInput(input, limits)
   var d = ViewReader(input: input, limits: limits, retained: false)
-  result = closed(decode[ViewReader, T])(d, T)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = value
 
 proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedesc[T];
-    copyEscapes = true; limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
+    copyEscapes = true; limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Share unescaped TextView payloads. Escapes need decoding into separate
   ## storage; pass copyEscapes = false to reject such payloads instead.
   checkInput(input, limits)
   let backing = input
   var d = ViewReader(input: input, limits: limits, retained: true, backing: backing, copyEscapes: copyEscapes)
-  result = closed(decode[ViewReader, T])(d, T)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = value
 
 proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
     limits = DefaultDecodeLimits): Borrowed[T,
-    char] {.untyped, raises: SerdeFailure.} =
+    char] {.raises: SerdeFailure.} =
   ## One input borrow. Resolve `TextSpan` fields with `doc[part]`.
   checkInput(input, limits)
   var d = ViewReader(input: input, limits: limits, lend: true, retained: false)
-  result = closed(decodeBorrowed[char, ViewReader, T])(input, d, T)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = borrowed(input, value)
 
 proc borrowJsonString*(input: openArray[char]; limits = DefaultDecodeLimits): openArray[char] {.readonlyView,
     raises: SerdeFailure.} =

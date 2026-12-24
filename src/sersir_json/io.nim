@@ -2,7 +2,6 @@
 import std/streams
 import sersir
 export serialize, deserialize, diagnostic, SerdeError, SerdeFailure, DecodeLimits, DefaultDecodeLimits
-import sersir/series
 import sersir_json/[views, writer, text]
 include boundary
 
@@ -127,10 +126,6 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
     first = 0
   if result.plain and nonAscii: checkUtf8(d.bytes(result))
 
-proc scalar[T](d: var Reader; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
-  let tok = d.token()
-  result = fromJson(d.bytes(tok), T, d.limits)
-
 proc applyChars*[R](d: var Reader;
     consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
   let tok = d.token()
@@ -146,10 +141,19 @@ proc readString*(d: var Reader): string {.raises: SerdeFailure.} =
   result = ""
   result.add input.toOpenArray(1, input.len - 2)
 
-proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} = d.scalar(bool)
-proc readInt*(d: var Reader): int64 {.raises: SerdeFailure.} = d.scalar(int64)
-proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.} = d.scalar(uint64)
-proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.untyped, raises: SerdeFailure.} = d.scalar(F)
+proc readBool*(d: var Reader): bool {.raises: SerdeFailure.} =
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), bool, d.limits)
+proc readInt*(d: var Reader): int64 {.raises: SerdeFailure.} =
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), int64, d.limits)
+proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.} =
+  let tok = d.token()
+  result = fromJson(d.bytes(tok), uint64, d.limits)
+proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.raises: SerdeFailure.} =
+  let tok = d.token()
+  when F is float32: result = F(fromJson(d.bytes(tok), float32, d.limits))
+  else: result = F(fromJson(d.bytes(tok), float64, d.limits))
 proc readPresence*(d: var Reader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
   if not result:
@@ -207,19 +211,26 @@ when not defined(sersirJsonOwnedKeys):
       result = PlanUnknown
 
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
-    limits = DefaultDecodeLimits): T {.untyped, raises: SerdeFailure.} =
+    limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Read through EOF. No TextSpan or references into the refill buffer.
   var d: Reader
   initReader(d, input, limits)
-  result = closed(decode[Reader, T])(d, T)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = value
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
     consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.};
-    limits = DefaultDecodeLimits): int {.untyped, raises: SerdeFailure.} =
+    limits = DefaultDecodeLimits): int {.raises: SerdeFailure.} =
   ## Deliver items synchronously. An error does not roll back earlier items.
   var d: Reader
   initReader(d, input, limits)
-  let n = closed(readSeries[Reader, T, C])(d, T, state, consume)
+  var n = 0
+  let count = d.openSeq()
+  while d.nextElement(n, count):
+    atPath($n): (block: consume)(state, deserialize(d, T))
+    inc n
+  d.closeSeq()
   d.finishRead()
   result = n
 
@@ -243,12 +254,14 @@ proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
     b.used += count
     first += count
     if b.used == chunk: b.drain()
-proc addInt*[I: int64|uint64](b: var Output; n: I) {.untyped, raises: SerdeFailure.} =
+proc addInt*[I: int64|uint64](b: var Output; n: I) {.raises: SerdeFailure.} =
   var buf {.noinit.}: NumBuffer
-  b.add(buf.formatInto(n))
-proc addFloat*[F: SomeFloat](b: var Output; n: F) {.untyped, raises: SerdeFailure.} =
+  when I is int64: b.add(buf.formatInto(int64(n)))
+  else: b.add(buf.formatInto(uint64(n)))
+proc addFloat*[F: SomeFloat](b: var Output; n: F) {.raises: SerdeFailure.} =
   b.number.setLen(0)
-  b.number.addFloat n
+  when F is float32: b.number.addFloat float32(n)
+  else: b.number.addFloat float64(n)
   # Snapshot the COW string before taking a mutable reference to b.
   let digits = b.number
   b.add(digits)
@@ -257,19 +270,27 @@ proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
   s.buf.drain()
   result = s.buf.sent
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.untyped, raises: SerdeFailure.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; value: T): int {.raises: SerdeFailure.} =
   ## Byte count on success. A failing write may leave a prefix in the stream.
   var s = writer(Output(stream: output))
-  result = closed(encode[int, JsonWriter[Output], T])(s, value)
+  serialize(s, value)
+  result = s.finishWrite()
 
-proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T, char]): int {.untyped,
-    raises: SerdeFailure.} =
+proc writeJson*[T: Serializable[JsonWriter[Output]]](output: Stream; doc: Borrowed[T,
+    char]): int {.raises: SerdeFailure.} =
   var s = writer(doc.source, Output(stream: output))
-  result = closed(encode[int, JsonWriter[Output], T])(s, doc.value)
+  serialize(s, doc.value)
+  result = s.finishWrite()
 
 proc writeJsonArray*[T: Serializable[JsonWriter[Output]]; C](output: Stream; count: int; state: var C;
-    produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.untyped, raises: SerdeFailure.} =
+    produce: proc (state: var C): T {.raises: SerdeFailure.}): int {.raises: SerdeFailure.} =
   ## Stream a known number of items. No seq[T] or whole-document buffer.
   var s = writer(Output(stream: output))
-  closed(writeSeries[JsonWriter[Output], T, C])(s, count, state, produce)
+  if count < 0: reject(invalidValue, "negative item count")
+  s.beginSeq(count)
+  for i in 0 ..< count:
+    atPath($i):
+      s.writeElement(i)
+      serialize(s, (block: produce)(state))
+  s.endSeq()
   result = s.finishWrite()

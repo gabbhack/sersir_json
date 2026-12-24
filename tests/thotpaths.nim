@@ -34,6 +34,17 @@ for i in 0 .. 32:
   assert must(fromJson(source.toOpenArray(i, i + 9), string)) == "abcdefgh"
   assert rejected(fromJson(source.toOpenArray(i, i + 8), string)).kind == invalidSyntax
 
+# Cross the staging boundary with two- and six-byte escapes. Vary both
+# the available tail and the length of the following unescaped run.
+for n in [0, 1, 2, 60, 61, 62, 63, 64, 65, 122, 123, 124, 125, 126, 127, 128, 129, 511, 4095]:
+  let input = repeat("\n", n)
+  let wire = repeat("\\n", n)
+  for k in 0 .. 7:
+    let run = repeat("x", k)
+    let tail = repeat("a", 257) & "🌍"
+    checkText(input & run & "\x1f\"" & tail & "\t",
+      "\"" & wire & run & "\\u001f\\\"" & tail & "\\t\"")
+
 # The first error (broken UTF-8 before an escape) wins over later bad syntax.
 assert rejected(fromJson("\"\\n\x80\\z\"", string)).kind == invalidValue
 for n in [510, 511, 512, 513, 4092, 4093, 4094, 4095, 4096, 4097, 8191]:

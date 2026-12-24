@@ -28,7 +28,7 @@ proc number(d: var ViewReader) {.raises: SerdeFailure.} =
   d.digits()
   d.suffix()
 
-template accumulate(input, i, n: untyped) =
+template accumulate(input: openArray[char]; i: var int; n: var uint64) =
   # Keep both the cursor and the accumulator in locals on the native backend.
   # The caller checks the number of digits before using the wrapped value.
   while i < input.len:
@@ -80,7 +80,7 @@ proc integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
 proc readInt*(d: var ViewReader): int64 {.raises: SerdeFailure.} = d.integer(int64)
 proc readUInt*(d: var ViewReader): uint64 {.raises: SerdeFailure.} = d.integer(uint64)
 
-proc readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.untyped, raises: SerdeFailure.} =
+proc readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: SerdeFailure.} =
   if d.peek() notin {'-', '0'..'9'}: reject(wrongType, "expected number")
   let start = d.pos
   let first = d.firstDigit()
@@ -101,14 +101,25 @@ proc readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.untyped, r
   const powers = [1'i64, 10, 100, 1000, 10000, 100000, 1000000, 10000000,
     100000000, 1000000000, 10000000000, 100000000000, 1000000000000,
     10000000000000, 100000000000000, 1000000000000000]
-  const maxDigits = if sizeof(F) == 4: 7 else: 15
+  let maxDigits = if sizeof(F) == 4: 7 else: 15
   if i < d.input.len and d.input[i] in {'e', 'E'}:
     d.suffix()
   elif whole + scale <= maxDigits:
-    let value = F(int64(mantissa)) / F(powers[scale])
-    return if start == first: value else: -value
-  var n = F(0)
-  if parseFloat(toOpenArray(d.input, start, d.pos - 1), n) != d.pos - start or
-      not (float64(n) > NegInf and float64(n) < Inf):
-    reject(outOfRange, "number outside float range")
-  result = n
+    when F is float32:
+      let value = float32(int64(mantissa)) / float32(powers[scale])
+      return if start == first: F(value) else: F(-value)
+    else:
+      let value = float64(int64(mantissa)) / float64(powers[scale])
+      return if start == first: F(value) else: F(-value)
+  when F is float32:
+    var n = 0.0'f32
+    if parseFloat(toOpenArray(d.input, start, d.pos - 1), n) != d.pos - start or
+        not (float64(n) > NegInf and float64(n) < Inf):
+      reject(outOfRange, "number outside float range")
+    result = F(n)
+  else:
+    var n = 0.0'f64
+    if parseFloat(toOpenArray(d.input, start, d.pos - 1), n) != d.pos - start or
+        not (n > NegInf and n < Inf):
+      reject(outOfRange, "number outside float range")
+    result = F(n)
