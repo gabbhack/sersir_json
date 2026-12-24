@@ -32,3 +32,8 @@ proc readSeries*[D, T](d: var D; t: typedesc[T]; state: var Cursor;
 proc writeSeries*[S, T](s: var S; n: int; state: var Cursor;
     produce: proc (state: var Cursor): T {.raises: SerdeFailure.}) =
   panic "captured writeSeries"
+
+proc borrowed*(input: openArray[char]; value: Reading): Borrowed[Reading, char] =
+  panic "captured borrowed"
+proc borrowed*[E, T](input: openArray[char]; value: Reading): Borrowed[Reading, char] =
+  panic "captured generic borrowed"

@@ -20,6 +20,15 @@ for test in tests/t*.nim; do
   done
 done
 
+# Isolate the small, recoverable heap from the rest of the suite.
+if [ "${1:-}" != --check-only ]; then
+  echo tests/streamheap.nim
+  for backend in c n; do
+    "$compiler" --silentMake --path:"$PWD/src" --path:"${SERSIR:-../sersir}/src" \
+      --nimcache:"$tmp/capped" "$backend" -d:nimMaxHeap=1 -d:nimHardenOutOfMem -r tests/streamheap.nim
+  done
+fi
+
 # Fail only for the expected diagnostic, not for missing imports or a crash.
 reject() {
   file="$tmp/$1.nim"
