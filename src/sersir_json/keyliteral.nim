@@ -1,5 +1,6 @@
 ## Nimony plugin. Quote a schema literal once, without changing the handling
 ## of invalid UTF-8: an omitted field must not fail the whole record.
+{.feature: "staticContracts".}
 import plugins
 import std/unicode
 include escapechars

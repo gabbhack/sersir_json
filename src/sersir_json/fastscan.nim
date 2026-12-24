@@ -1,6 +1,7 @@
 ## Opt-in optimized scanner. Unlike the checked scalar implementation, this
 ## module uses raw loads. The caller provides a bounded range. Every wide load
 ## requires at least that many bytes left in the same range, including tails.
+{.feature: "staticContracts".}
 import sersir_json/scan
 
 const highBits = 0x8080808080808080'u64
@@ -42,7 +43,7 @@ func scanRaw(text: openArray[char]; first: int; nonAscii: var bool): int =
   when declared(scan16):
     if text.len - i >= 32:
       var high = 0'u32
-      while text.len - i >= 16:
+      while i >= 0 and i <= text.len - 16:
         let masks = scan16(addr text[i])
         let stop = masks and 65535'u32
         let upper = masks shr 16
@@ -61,7 +62,7 @@ func scanRaw(text: openArray[char]; first: int; nonAscii: var bool): int =
       nonAscii = ((seen or (word and ((1'u64 shl bit) - 1))) and highBits) != 0
       return i + (bit shr 3)
     else: break
-  while text.len - i >= 16:
+  while i >= 0 and i <= text.len - 16:
     var a, b = 0'u64
     copyMem(addr a, addr text[i], sizeof(a))
     copyMem(addr b, addr text[i + 8], sizeof(b))
@@ -74,14 +75,14 @@ func scanRaw(text: openArray[char]; first: int; nonAscii: var bool): int =
       stop(b, y)
     seen = seen or a or b
     i += 16
-  while text.len - i >= 8:
+  while i >= 0 and i <= text.len - 8:
     var word = 0'u64
     copyMem(addr word, addr text[i], sizeof(word))
     let mask = special(word)
     if mask != 0: stop(word, mask)
     seen = seen or word
     i += 8
-  while i < text.len:
+  while i >= 0 and i < text.len:
     let c = text[i]
     if c < ' ' or c == '"' or c == '\\': break
     seen = seen or uint64(ord(c))

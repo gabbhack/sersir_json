@@ -1,4 +1,5 @@
 ## Buffered blocking streams. Callers own, flush and close their streams.
+{.feature: "staticContracts".}
 import std/streams
 import sersir
 export serialize, deserialize, diagnostic, SerdeError, SerdeFailure, DecodeLimits, DefaultDecodeLimits
@@ -15,8 +16,10 @@ type
     pos, used, depth, remaining: int
     eof: bool
   Token = object
-    first: int  # -1 for scratch, otherwise the offset in the current refill
     plain: bool # validated string with no escapes
+    case spilled: bool
+    of true: discard # scratch owns every fragment
+    else: first: int # offset in the current refill
   Output = object
     stream: Stream
     buf: string = newStringOfCap(chunk)
@@ -51,6 +54,7 @@ proc raw(d: var Reader): char {.inline, raises: SerdeFailure.} =
   if d.pos == d.used:
     if not d.eof: d.refill()
     if d.eof: return '\0'
+  if d.pos < 0 or d.pos >= d.buf.len: reject(ioFailure, "invalid stream buffer")
   result = d.buf[d.pos]
   if result == '\0': reject(invalidSyntax, "raw NUL in JSON")
 
@@ -65,7 +69,7 @@ proc expect(d: var Reader; c: char; kind = invalidSyntax) {.raises: SerdeFailure
   inc d.pos
 
 func bytes(d {.byref.}: Reader; token: Token): openArray[char] {.readonlyView.} =
-  if token.first < 0: result = d.scratch.toOpenArray(0, d.scratch.len - 1)
+  if token.spilled: result = d.scratch.toOpenArray(0, d.scratch.len - 1)
   else: result = d.buf.toOpenArray(token.first, d.pos - 1)
 
 proc token(d: var Reader): Token {.raises: SerdeFailure.} =
@@ -73,7 +77,7 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
   # and carry the escape state across refills. No slice survives a refill.
   let quoted = d.peek() == '"'
   var first = d.pos
-  result = Token(first: first, plain: quoted)
+  result = Token(spilled: false, first: first, plain: quoted)
   if quoted: inc d.pos
   var escaped = false
   var nonAscii = false
@@ -83,7 +87,7 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
       var done = false
       var i = d.pos
       if quoted:
-        while i < buf.len:
+        while i >= 0 and i < buf.len:
           if escaped:
             if buf[i] == '\0': reject(invalidSyntax, "raw NUL in JSON")
             escaped = false
@@ -92,7 +96,7 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
             var high = false
             i = scanRun(buf, i, high)
             nonAscii = nonAscii or high
-            if i == buf.len: break
+            if i < 0 or i >= buf.len: break
             let c = buf[i]
             inc i
             if c == '"':
@@ -103,25 +107,25 @@ proc token(d: var Reader): Token {.raises: SerdeFailure.} =
             escaped = true
         # At most six source bytes per decoded byte. Enforce the bound before
         # growing scratch, and leave the exact escape count to scanText.
-        let prefix = if result.first < 0: d.scratch.len else: 0
+        let prefix = if result.spilled: d.scratch.len else: 0
         let len = prefix + (i - first) - 1 - ord(done)
         if (result.plain and len > d.limits.maxStringBytes) or
             (len > 0 and (len - 1) div 6 >= d.limits.maxStringBytes):
           reject(outOfRange, "string byte limit exceeded")
       else:
-        while i < buf.len:
+        while i >= 0 and i < buf.len:
           let c = buf[i]
           if c in {' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}:
             done = true
             break
           if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
           inc i
-        if i == first and result.first >= 0: reject(wrongType, "expected scalar")
+        if i == first and not result.spilled: reject(wrongType, "expected scalar")
       d.pos = i
-      if done and result.first >= 0: break
-      if result.first >= 0:
+      if done and not result.spilled: break
+      if not result.spilled:
         d.scratch.setLen(0)
-        result.first = -1
+        result = Token(spilled: true, plain: result.plain)
       if i > first: d.scratch.add buf.toOpenArray(first, i - 1)
       if done: break
     d.refill()
@@ -205,9 +209,9 @@ when not defined(sersirJsonOwnedKeys):
       return PlanHit(spelling: hit.id)
     # Retain a COW owner, never a slice across a possible refill. For a
     # successful skip within one block this creates no string allocation.
-    let owner = if not tok.plain: move(decoded) elif tok.first < 0: d.scratch else: d.buf
-    let first = if tok.plain: max(0, tok.first) + 1 else: 0
-    let last = if not tok.plain: owner.len - 1 elif tok.first < 0: owner.len - 2 else: d.pos - 2
+    let owner = if not tok.plain: move(decoded) elif tok.spilled: d.scratch else: d.buf
+    let first = if not tok.plain: 0 elif tok.spilled: 1 else: tok.first + 1
+    let last = if not tok.plain: owner.len - 1 elif tok.spilled: owner.len - 2 else: d.pos - 2
     d.expect(':')
     if canSkip:
       atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()

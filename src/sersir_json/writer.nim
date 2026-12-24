@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Text output for one message.
 import sersir_json/text
 import sersir
@@ -45,11 +46,11 @@ include escapechars
 iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
   # Don't re-enter the word scanner after every consecutive escape.
   var i = first
-  while i < text.len:
+  while i >= 0 and i < text.len:
     yield i
     inc i
     let run = i
-    while i < text.len:
+    while i >= 0 and i < text.len:
       let c = text[i]
       if c < ' ' or c == '"' or c == '\\': break
       if c >= '\x80': nonAscii = true
@@ -62,22 +63,25 @@ iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
 
 const MaxEscapeLen = 6 # \u00xx
 
-func putEscape(dst: var openArray[char]; pos: var int; c: char) {.inline.} =
+type EscapeBlock = array[256, char]
+
+func putEscape(dst: var EscapeBlock; pos: int; c: char): int
+    {.inline, requires: pos >= 0 and pos <= 250, ensures: result >= 2 and result <= 256.} =
   let code = escapeCode(c)
   dst[pos] = '\\'
   dst[pos + 1] = code
-  pos += 2
   if code == 'u':
-    dst[pos] = '0'
-    dst[pos + 1] = '0'
-    dst[pos + 2] = digits[ord(c) shr 4]
-    dst[pos + 3] = digits[ord(c) and 15]
-    pos += 4
+    dst[pos + 2] = '0'
+    dst[pos + 3] = '0'
+    dst[pos + 4] = digits[ord(c) shr 4]
+    dst[pos + 5] = digits[ord(c) and 15]
+    result = pos + 6
+  else: result = pos + 2
 
 proc appendEscaped[B: JsonBuffer](buf: var B; text: openArray[char]; first: int) {.raises: SerdeFailure.} =
   # Strings expose read-only views. Batch small fragments in local storage;
   # send long plain runs straight to the destination as borrowed slices.
-  var chunk = default(array[256, char])
+  var chunk = default(EscapeBlock)
   var used = 0
   template flush() =
     if used != 0:
@@ -86,15 +90,19 @@ proc appendEscaped[B: JsonBuffer](buf: var B; text: openArray[char]; first: int)
   var run = 0
   var unused = false
   for i in escapes(text, first, unused):
+    if i < 0 or i >= text.len or run < 0 or run > i: reject(outOfRange, "invalid escape offset")
     # Flush whole runs so neither UTF-8 nor an escape is split across slices.
     if chunk.len - used < (i - run) + MaxEscapeLen:
       flush()
       if i > run: buf.add text.toOpenArray(run, i - 1)
     else:
+      if used < 0: reject(outOfRange, "invalid escape buffer")
       for j in run ..< i:
+        if used < 0 or used >= chunk.len: reject(outOfRange, "invalid escape block")
         chunk[used] = text[j]
         inc used
-    putEscape(chunk, used, text[i])
+    if used < 0 or used > 250: reject(outOfRange, "invalid escape buffer")
+    used = putEscape(chunk, used, text[i])
     run = i + 1
   flush()
   if run < text.len: buf.add text.toOpenArray(run, text.high)
@@ -115,6 +123,7 @@ proc appendQuotedString(buf: var string; text: openArray[char]; first: int; comm
   var size = text.len + 2 + ord(comma) + ord(colon)
   var nonAscii = high
   for i in escapes(text, first, nonAscii):
+    if i < 0 or i >= text.len: reject(outOfRange, "invalid escape offset")
     case escapeCode(text[i])
     of 'u': size += 5
     else: inc size
@@ -165,7 +174,7 @@ proc writePresence*[B: JsonBuffer](s: var JsonWriter[B]; present: bool) {.raises
   elif s.pendingSome: reject(unsupportedValue, "some(none) is ambiguous in JSON")
   else: s.buf.add "null"
 
-func reserveRoot(buf: var string; count, perItem: int) {.inline.} =
+func reserveRoot(buf: var string; count, perItem: int) {.inline, requires: perItem > 0.} =
   # Only seed a top-level container that normally exceeds inline capacity.
   # Cap estimates to avoid large speculative allocations and keep reused buffers.
   if buf.len == 0 and buf.capacity == capacity(""):
@@ -206,14 +215,14 @@ template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: int; name
   appendKey(s, index, keyLiteral(name, (B, )))
 
 proc endRecord*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add '}'
-proc namedFields*[B](s: JsonWriter[B]) = discard
+func namedFields*[B](s: JsonWriter[B]) = discard
 
-proc writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
+func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
 
-proc writer*[B](input: openArray[char]; buf: sink B): JsonWriter[B] =
+func writer*[B](input: openArray[char]; buf: sink B): JsonWriter[B] =
   JsonWriter[B](bound: true, input: input, buf: buf)
 
-proc finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
+func finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
 
 proc toJson*[T: Serializable[JsonWriter[string]]](value: T): string {.raises: SerdeFailure.} =
   ## Encode one owned JSON document. Text must be UTF-8.
@@ -227,7 +236,7 @@ proc toJson*[T: Serializable[JsonWriter[string]]](doc: Borrowed[T, char]): strin
   serialize(s, doc.value)
   result = s.finishWrite()
 
-proc reuse(s: var JsonWriter[string]; output: var string) =
+func reuse(s: var JsonWriter[string]; output: var string) =
   output.setLen(0)
   swap(s.buf, output)
 

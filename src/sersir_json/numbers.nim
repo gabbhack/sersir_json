@@ -2,25 +2,25 @@
 ## skipped tokens and numbers split across stream reads share this grammar.
 func digits(d: var ViewReader) {.raises: SerdeFailure.} =
   let first = d.pos
-  while d.pos < d.input.len and d.input[d.pos] in {'0'..'9'}: inc d.pos
+  while d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] in {'0'..'9'}: inc d.pos
   if d.pos == first: reject(invalidSyntax, "expected digit")
 
 func firstDigit(d: var ViewReader): int {.inline, raises: SerdeFailure.} =
-  # The caller has seen a minus or a digit.
+  if d.pos < 0 or d.pos >= d.input.len: reject(invalidSyntax, "expected digit")
   if d.input[d.pos] == '-': inc d.pos
   let i = d.pos
-  if i == d.input.len or d.input[i] notin {'0'..'9'}: reject(invalidSyntax, "expected digit")
+  if i < 0 or i >= d.input.len or d.input[i] notin {'0'..'9'}: reject(invalidSyntax, "expected digit")
   if d.input[i] == '0' and i + 1 < d.input.len and d.input[i + 1] in {'0'..'9'}:
     reject(invalidSyntax, "leading zero")
   result = i
 
 func suffix(d: var ViewReader) {.raises: SerdeFailure.} =
-  if d.pos < d.input.len and d.input[d.pos] == '.':
+  if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] == '.':
     inc d.pos
     d.digits()
-  if d.pos < d.input.len and d.input[d.pos] in {'e', 'E'}:
+  if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] in {'e', 'E'}:
     inc d.pos
-    if d.pos < d.input.len and d.input[d.pos] in {'+', '-'}: inc d.pos
+    if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] in {'+', '-'}: inc d.pos
     d.digits()
 
 func number(d: var ViewReader) {.raises: SerdeFailure.} =
@@ -31,7 +31,7 @@ func number(d: var ViewReader) {.raises: SerdeFailure.} =
 template accumulate(input: openArray[char]; i: var int; n: var uint64) =
   # Keep both the cursor and the accumulator in locals on the native backend.
   # The caller checks the number of digits before using the wrapped value.
-  while i < input.len:
+  while i >= 0 and i < input.len:
     let digit = uint64(ord(input[i])) - uint64(ord('0'))
     if digit > 9'u64: break
     n = n * 10'u64 + digit
@@ -46,7 +46,7 @@ func integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
   var n = 0'u64
   accumulate(d.input, i, n)
   d.pos = i
-  if i < d.input.len and d.input[i] in {'.', 'e', 'E'}:
+  if i >= 0 and i < d.input.len and d.input[i] in {'.', 'e', 'E'}:
     d.suffix() # Validate the syntax before reporting the type mismatch.
     reject(wrongType, "expected integer")
   # Unsigned arithmetic wraps. Every 19-digit magnitude fits; for 20 digits
@@ -56,9 +56,10 @@ func integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
     if i - first >= 20:
       const largest = "18446744073709551615"
       if i - first > largest.len: reject(outOfRange, "integer outside uint64")
-      for j in 0 ..< largest.len:
-        if d.input[first + j] < largest[j]: break
-        if d.input[first + j] > largest[j]: reject(outOfRange, "integer outside uint64")
+      let spelling = d.input.toOpenArray(first, i - 1)
+      for j in 0 ..< min(spelling.len, largest.len):
+        if spelling[j] < largest[j]: break
+        if spelling[j] > largest[j]: reject(outOfRange, "integer outside uint64")
     result = n
   else:
     if i - first > 19 or n > uint64(high(int64)):
@@ -78,7 +79,7 @@ func readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: Se
   accumulate(d.input, i, mantissa)
   let whole = i - first
   var scale = 0
-  if i < d.input.len and d.input[i] == '.':
+  if i >= 0 and i < d.input.len and d.input[i] == '.':
     inc i
     let fraction = i
     accumulate(d.input, i, mantissa)
@@ -91,9 +92,9 @@ func readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: Se
     100000000, 1000000000, 10000000000, 100000000000, 1000000000000,
     10000000000000, 100000000000000, 1000000000000000]
   let maxDigits = if sizeof(F) == 4: 7 else: 15
-  if i < d.input.len and d.input[i] in {'e', 'E'}:
+  if i >= 0 and i < d.input.len and d.input[i] in {'e', 'E'}:
     d.suffix()
-  elif whole + scale <= maxDigits:
+  elif scale >= 0 and scale < powers.len and whole + scale <= maxDigits:
     when F is float32:
       let value = float32(int64(mantissa)) / float32(powers[scale])
       return if start == first: F(value) else: F(-value)
