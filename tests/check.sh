@@ -117,7 +117,7 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Bad]): Bad {.untyped, r
 try: discard fromJsonView("\"x\"", Bad)
 except SerdeFailure: discard
 NIM
-reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
+reject rawField 'deserialize(ssReader, openArray)' <<'NIM'
 import sersir_json
 import sersir
 type Entry {.serde.} = object

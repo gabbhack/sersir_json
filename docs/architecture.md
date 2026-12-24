@@ -27,9 +27,11 @@ in models. Import `sersir` to declare and use models.
   traversal, included in both readers after scalar operations are defined.
   Unknown values use the same validation and budget as decoded values.
 - [writer](../src/sersir_json/writer.nim): generic output over a string or
-  buffered stream. For strings, reserve and fill a quoted run (including
-  field separators) in one operation. Only validated plain `TextView` ranges
-  bypass re-escaping. The writer holds the source while encoding a borrowed
+  buffered stream. Validate and size quoted strings before appending. Reserve
+  a top-level string if it exceeds the available capacity. Pass plain runs and
+  prequoted keys as read-only slices to `add`. Batch short runs and escapes in
+  a local 256-byte array; only that array exposes a mutable view. Only
+  validated plain `TextView` ranges bypass re-escaping. The writer holds the source while encoding a borrowed
   document and checks span bounds. [keyliteral](../src/sersir_json/keyliteral.nim)
   quotes static schema fields at compile time. Skip the leading comma when
   the actual emitted index is zero. Invalid names fail only when emitted.
