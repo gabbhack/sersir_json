@@ -14,7 +14,7 @@ func checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
 when not defined(sersirJsonOwnedKeys):
   import sersir/keys
 
-  func lookup*(key: openArray[char]; names: openArray[string]): FieldKey {.inline.} =
+  func lookup*(key: openArray[char]; names: openArray[string]): KnownKey {.inline.} =
     result = matchField(key, names)
 
   export keys

@@ -181,8 +181,8 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
 include framing
 
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var Reader; index: int; names: openArray[string]): FieldKey {.raises: SerdeFailure.} =
-    if not d.more(index, '}'): return NoField()
+  proc nextKnownField*(d: var Reader; index: RecordPosition; names: openArray[string]): KnownKey {.raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return KnownEnd()
     block:
       let tok = d.token()
       let input = d.bytes(tok)
@@ -190,9 +190,9 @@ when not defined(sersirJsonOwnedKeys):
       else: result = lookup(fromJson(input, string, d.limits), names)
     d.expect(':')
 
-  proc nextPlannedField*(d: var Reader; index: int; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
+  proc nextPlannedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
       canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
-    if not d.more(index, '}'): return PlanEnd()
+    if not d.more(int(index), '}'): return PlanEnd()
     if expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected):
       return PlanHit(spelling: expected.id)
     var hit = SpellingHint(found: false)
@@ -236,7 +236,7 @@ proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T];
   initReader(d, input, limits)
   var n = 0
   let count = d.openSeq()
-  while d.nextElement(n, count):
+  while d.nextElement(ElementPosition(n), count):
     atPath($n): (block: consume)(state, deserialize(d, T))
     inc n
   d.closeSeq()
@@ -303,7 +303,7 @@ proc writeJsonArray*[T: Serializable[JsonWriter[Output]]; C](output: Stream; cou
   s.beginSeq(count)
   for i in 0 ..< count:
     atPath($i):
-      s.writeElement(i)
+      s.writeElement(ElementPosition(i))
       serialize(s, (block: produce)(state))
   s.endSeq()
   result = s.finishWrite()
