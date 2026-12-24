@@ -9,15 +9,16 @@ type
     text: string # retained COW source or an owned decoded string
     first, count: int
     shared: bool
+  TextMode = enum
+    readOwned, readSpans, readViews
   ViewReader = object
     input: openArray[char]
     limits: DecodeLimits
     # Generic entry points construct this cursor in the caller.
     pos: int = 0
     depth: int = 0
-    lend: bool = false
-    case retained: bool
-    of true:
+    case mode: TextMode
+    of readViews:
       backing: string
       copyEscapes: bool
     else: discard
@@ -199,7 +200,7 @@ proc applyChars*[R](d: var ViewReader;
   else: result = consume(d.input.toOpenArray(first, d.pos - 2))
 
 proc readTextSpan*(d: var ViewReader): TextSpan {.raises: SerdeFailure.} =
-  if not d.lend: reject(unsupportedValue, "TextSpan requires fromJsonBorrowed")
+  if d.mode != readSpans: reject(unsupportedValue, "TextSpan requires fromJsonBorrowed")
   result = d.plain()
 
 proc readString*(d: var ViewReader): string {.raises: SerdeFailure.} =
@@ -211,7 +212,7 @@ proc readTextView[D: Deserializer](d: var D): TextView {.raises: SerdeFailure.} 
   textView(d.readString())
 
 proc readTextView*(d: var ViewReader): TextView {.raises: SerdeFailure.} =
-  if d.retained:
+  if d.mode == readViews:
     var token = ""
     let first = d.scanText(d.copyEscapes, token)
     if first >= 0:
@@ -292,7 +293,7 @@ proc checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFai
 proc validateScalar*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
   ## For stream tokens, including arbitrary-precision numbers in skipped fields.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, retained: false)
+  var d = ViewReader(input: input, limits: limits, mode: readOwned)
   d.skipScalar()
   d.finishRead()
 
@@ -300,7 +301,7 @@ proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedes
     limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
   ## Read owned values. Do not retain input or accept span requests.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, retained: false)
+  var d = ViewReader(input: input, limits: limits, mode: readOwned)
   let value = deserialize(d, T)
   d.finishRead()
   result = ensureMove(value)
@@ -311,7 +312,7 @@ proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedes
   ## storage; pass copyEscapes = false to reject such payloads instead.
   checkInput(input, limits)
   let backing = input
-  var d = ViewReader(input: input, limits: limits, retained: true, backing: backing, copyEscapes: copyEscapes)
+  var d = ViewReader(input: input, limits: limits, mode: readViews, backing: backing, copyEscapes: copyEscapes)
   let value = deserialize(d, T)
   d.finishRead()
   result = ensureMove(value)
@@ -321,7 +322,7 @@ proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t:
     char] {.raises: SerdeFailure.} =
   ## One input borrow. Resolve `TextSpan` fields with `doc[part]`.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, lend: true, retained: false)
+  var d = ViewReader(input: input, limits: limits, mode: readSpans)
   let value = deserialize(d, T)
   d.finishRead()
   result = borrowed(input, ensureMove(value))
@@ -330,7 +331,7 @@ proc borrowJsonString*(input: openArray[char]; limits = DefaultDecodeLimits): op
     raises: SerdeFailure.} =
   ## Exactly one plain JSON string.
   checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, lend: true, retained: false)
+  var d = ViewReader(input: input, limits: limits, mode: readSpans)
   let part = d.plain()
   d.finishRead()
   result = input.slice(part)
