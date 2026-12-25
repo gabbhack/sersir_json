@@ -7,7 +7,7 @@ type
     inner: T
   Header = ref object of RootObj
     id {.aliases("old/~").}: Box[int]
-  Data[T] = object of Header
+  Data[T] {.flattenable.} = object of Header
     text: Box[T]
     extra {.defaultValue: 4.}: int
   Record[T] {.serde(denyUnknownFields).} = object

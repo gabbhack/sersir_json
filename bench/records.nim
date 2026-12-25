@@ -10,7 +10,7 @@ type
   Tiny {.serde.} = object
     id: int
     ok: bool
-  Identity = object
+  Identity {.flattenable.} = object
     accountId {.aliases("old/~id").}: int
     label {.renamed("user\"name").}: string
   Profile {.serde.} = object
