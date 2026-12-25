@@ -1,6 +1,19 @@
 ## Shared record/array grammar for both cursors. Include after the scalar operations.
 func recordMode*(d: Reader): NamedLayout = NamedLayout()
 
+proc peekKind*(d: var Reader): ValueKind {.raises: SerdeFailure.} =
+  ## Inspect the kind of the next JSON value without consuming it.
+  let c = d.peek()
+  case c
+  of 'n': result = vkNull
+  of 't', 'f': result = vkBool
+  of '-', '0'..'9': result = vkNumber
+  of '"': result = vkString
+  of '[': result = vkArray
+  of '{': result = vkObject
+  of '\0': reject(invalidSyntax, "unexpected end of input")
+  else: reject(invalidSyntax, "expected a JSON value")
+
 proc enter(d: var Reader; c: char) {.raises: SerdeFailure.} =
   if d.depth >= min(128, d.limits.maxDepth): reject(outOfRange, "container depth exceeded")
   let got = d.peek()
