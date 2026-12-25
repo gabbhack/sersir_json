@@ -38,7 +38,8 @@ for a different wire schema. Internal and adjacent tags must come first.
 Ordinary `case kind: ...` objects keep the tag in the object;
 the tag can follow its payload. `untagged` infers the branch from keys.
 
-Both `{.serde.}` and `deriveSerde` support field aliases, defaults, directional
-skips and hooks. Both skip unknown values after validating them. Set
+Grouped owner markers (`{.serde(...).}`, `{.serialize(...).}`, and
+`{.deserialize(...).}`) support field aliases, defaults, directional
+skips and hooks. Readers skip unknown values after validating them. Set
 `denyUnknownFields` to reject extras or `onUnknownKeys` to observe them.
 See [wire fixtures](../tests/tmodels.nim) and [annotation tests](../tests/tderive.nim).
