@@ -23,8 +23,8 @@ in models. Import `sersir` to declare and use models.
   borrowed reads. With schema plans, look past JSON whitespace for the predicted
   ASCII name, including quotes and colon. Only advance on a full match within
   the current buffer. Match other names via
-  `sersir/keys.plannedIndex` after unescaping. A projection or perfect hash
-  never replaces full equality. `nextKnownField` returns a `KnownKey`, not a positional field.
+  `sersir/keys.matchKey` after unescaping. A projection or perfect hash
+  never replaces full equality. `nextMatchedField` returns a `MatchedField`, not a positional field.
   Aliases map to the same slot. Strict and hook-enabled readers own unknown
   names. Ordinary skips copy plain unknown names only for an error path;
   escaped keys may require decoded storage.
@@ -88,7 +88,7 @@ or multi-document protocol.
 ## Reproduce the key comparison
 
 `bench/run.sh` builds `bench/strings.nim` twice per release backend (C and native). `-d:sersirJsonOwnedKeys`
-disables `nextPlannedField` and `nextKnownField`, retaining the generic
+disables `nextMatchedField`, retaining the generic
 string `case`. Both variants process the same four long keys (one alias), a
 long unescaped value and three scalar values. Seven batches of 10,000 calls;
 median time and total allocator calls. The benchmark-only memory module uses

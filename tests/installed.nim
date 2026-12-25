@@ -2,8 +2,8 @@
 import std/strutils
 import sersir, sersir/keys, sersir_json
 
-when not declared(plannedIndex):
-  {.error: "Expected Sersir with planned key lookup".}
+when not declared(matchKey):
+  {.error: "Expected Sersir with Protocol 4 key lookup".}
 
 type Record {.serde.} = object
   id: int
