@@ -54,8 +54,8 @@ operation(readLarge, fromJson(wire, Large)[1023].hidden)
 operation(writeLarge, (toJsonInto(output, large); output.len))
 
 proc run() {.raises: SerdeFailure.} =
-  when not declared(plannedIndex):
-    panic "The records benchmark requires Sersir with plannedIndex"
+  when not declared(matchKey):
+    panic "The records benchmark requires Sersir with matchKey"
   tiny = Tiny(id: 42, ok: true)
   wire = toJson(tiny)
   if wire != """{"id":42,"ok":true}""" or readTiny() != 42 or writeTiny() != wire.len or output != wire:

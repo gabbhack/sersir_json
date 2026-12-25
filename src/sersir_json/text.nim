@@ -25,17 +25,20 @@ when not defined(sersirJsonOwnedKeys):
       names: openArray[string]; hint: SpellingHint): bool {.inline, raises: SerdeFailure.} =
     # Only ASCII identifiers have hints. Match the entire quoted name and
     # colon in this slice. No speculative advance or lookahead refill.
-    if not hint.found or pos < 0 or names.len == 0: return false
-    let i = checkedSpelling(hint.id, names.len)
-    let n = names[i].len
-    var start = pos
-    while start < text.len and text[start] in {' ', '\t', '\r', '\n'}: inc start
-    if start >= text.len or text[start] != '"': return false
-    let stop = start + n + 1
-    if stop < 0 or stop + 1 >= text.len: return false
-    if text[stop] == '"' and text[stop + 1] == ':' and
-        text.toOpenArray(start + 1, start + n) == names[i].toOpenArray():
-      if n > limit: reject(outOfRange, "string byte limit exceeded")
-      pos = start + n + 3
-      return true
-    result = false
+    when defined(sersirNoKeyHint):
+      return false
+    else:
+      if not hint.found or pos < 0 or names.len == 0: return false
+      let i = checkedSpelling(hint.id, names.len)
+      let n = names[i].len
+      var start = pos
+      while start < text.len and text[start] in {' ', '\t', '\r', '\n'}: inc start
+      if start >= text.len or text[start] != '"': return false
+      let stop = start + n + 1
+      if stop < 0 or stop + 1 >= text.len: return false
+      if text[stop] == '"' and text[stop + 1] == ':' and
+          text.toOpenArray(start + 1, start + n) == names[i].toOpenArray():
+        if n > limit: reject(outOfRange, "string byte limit exceeded")
+        pos = start + n + 3
+        return true
+      result = false
