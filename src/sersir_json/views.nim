@@ -302,6 +302,18 @@ when not defined(sersirJsonOwnedKeys):
   # MatchUnknown may own a string, whereas the common MatchHit never needs one.
   proc readUnpredictedKey(d: var ViewReader; names: openArray[string]; plan: openArray[KeyPlanEntry];
       canSkip: bool; dest: out MatchedField) {.raises: SerdeFailure.} =
+    if names.len == 0 and canSkip:
+      let c = d.peek()
+      if c != '"': d.unexpectedValue(c, "expected \"")
+      let start = d.pos
+      let run = d.skipText()
+      let keyEnd = d.pos - 1
+      d.expect(':')
+      atPath(if run.plain: ownedKey(d.input.toOpenArray(run.first, keyEnd - 1))
+        else: parseStringToken(d.input.toOpenArray(start, keyEnd), d.limits)):
+        d.skipValue()
+      dest = MatchSkipped()
+      return
     var hit = SpellingHint(found: false)
     var token = ""
     let run = d.scanText(true, token)
