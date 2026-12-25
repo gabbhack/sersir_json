@@ -31,11 +31,16 @@ type
   Header = object
     id {.aliases("old/~").}: int
     title {.renamed("a\"b\\c\t\n\b\f\r\x1fλ").}: string
-  Item {.serde.} = object
-    first {.defaultValue: 0, skipSerializeIf(zero).}: int
+  ItemOut {.serialize.} = object
+    first {.skipSerializeIf(zero).}: int
+    header {.flatten.}: Header
+    ignored: bool
+    last {.skipSerializeIf(zero).}: int
+  ItemIn {.deserialize.} = object
+    first {.defaultValue: 0.}: int
     header {.flatten.}: Header
     ignored {.skipDeserializing.}: bool
-    last {.defaultValue: 0, skipSerializeIf(zero).}: int
+    last {.defaultValue: 0.}: int
   Tiny {.serde.} = object
     id: int
     ok: bool
@@ -43,28 +48,30 @@ type
     id: int
   Observed {.serde(onUnknownKeys(report)).} = object
     id: int
-  Invalid {.serde.} = object
+  Invalid {.serialize.} = object
     bad {.renamed("\x80"), skipSerializeIf(zero).}: int
 
-let item = Item(header: Header(id: 7, title: "Ada"))
+let item = ItemOut(header: Header(id: 7, title: "Ada"))
 let compact = """{"id":7,"a\"b\\c\t\n\b\f\r\u001fλ":"Ada","ignored":false}"""
 assert must(toJson(item)) == compact
 assert must(toJson(Invalid())) == "{}"
 assert rejected(toJson(Invalid(bad: 1))).kind == invalidValue
 for first in [0, 1]:
   for last in [0, 1]:
-    let x = Item(first: first, header: item.header, last: last)
+    let x = ItemOut(first: first, header: item.header, last: last)
     let text = must(toJson(x))
     let output = newStringStream()
     assert must(writeJson(output, x)) == text.len and output.data == text
-    let back = must(fromJson(text, Item))
+    let back = must(fromJson(text, ItemIn))
     assert back.first == first and back.header.title == "Ada" and back.last == last
-    assert must(readJson(newStringStream(text), Item)).header.id == 7
+    assert must(readJson(newStringStream(text), ItemIn)).header.id == 7
 let alias = compact.replace("\"id\":7", "\"old\\u002f~\":7")
-assert must(toJson(must(fromJson(alias, Item)))) == compact
+let fromAlias = must(fromJson(alias, ItemIn))
+assert must(toJson(ItemOut(first: fromAlias.first, header: fromAlias.header, ignored: fromAlias.ignored,
+    last: fromAlias.last))) == compact
 let twice = compact.replace("\"id\":7", "\"id\":7,\"old/~\":2")
-assert rejected(fromJson(twice, Item)).path == "/old~1~0"
-assert rejected(readJson(newStringStream(twice), Item)).kind == duplicateField
+assert rejected(fromJson(twice, ItemIn)).path == "/old~1~0"
+assert rejected(readJson(newStringStream(twice), ItemIn)).kind == duplicateField
 
 # Both slots are filled in the tiny perfect hash. A miss can never be
 # accepted, even when it hashes to a known candidate of the same length.

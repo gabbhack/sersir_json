@@ -111,10 +111,10 @@ proc textHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.read
 proc byteHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readByteSlice(byteStart)
 
 type
-  TextProbe {.serde.} = object
+  TextProbe {.deserialize.} = object
     start {.deserializeWith(textHook).}: uint
     id: int
-  ByteProbe {.serde.} = object
+  ByteProbe {.deserialize.} = object
     start {.deserializeWith(byteHook).}: uint
     id: int
 proc checkHooks() =

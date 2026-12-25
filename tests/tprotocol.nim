@@ -58,7 +58,7 @@ type
     id {.aliases("old").}: int
     flag {.defaultValue: true.}: bool
     note: Opt[string]
-  Strict {.serde(denyUnknownFields, renameAll(SnakeCase)).} = object
+  Strict {.deserialize(denyUnknownFields, renameAll(SnakeCase)).} = object
     userId: int
     ignored {.skipDeserializing, aliases("old").}: bool
 deriveSerde(Open)
