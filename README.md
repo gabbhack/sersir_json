@@ -33,7 +33,7 @@ import sersir
 import sersir_json
 
 type User[T] {.serde(renameAll(SnakeCase)).} = object
-  firstName {.aliases("name", SnakeCase).}: T
+  firstName {.aliases("name").}: T
   visits {.defaultValue.}: uint32
 let input = """{"name":"Ada"}"""
 try:

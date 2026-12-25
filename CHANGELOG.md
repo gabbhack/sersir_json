@@ -1,3 +1,18 @@
+# 1.0.0 · Protocol 4
+
+- Require Sersir Protocol 4 (`NamedLayout`, `NamedField`, single `nextMatchedField`).
+  Upgrade the core and adapter together.
+- Equalize buffer (`ViewReader`) and streaming (`io.Reader`) JSON lexers on token
+  boundaries, malformed numbers/escapes, container delimiters, document completion,
+  skipping and budgets across arbitrary chunk splits.
+- Implement `KindReader.peekKind` across both buffer and streaming readers with
+  zero-lookahead-overread and idempotent whitespace skipping.
+- Eliminate silent-skip key allocations on both `Row` and `Empty` records (including
+  escaped unknown keys on `Empty` and streaming skips) and support independent
+  `-d:sersirNo*` benchmark switches.
+- Update standalone Pnak verification (`tests/pnak.sh`, `tests/installed.nim`) with
+  explicit `expected`/`actual` core SHA checks.
+
 # Unreleased
 
 - Require Sersir Protocol 3. Upgrade the core and adapter together. Live
