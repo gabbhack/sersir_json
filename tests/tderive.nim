@@ -5,7 +5,7 @@ import sersir
 
 var unknownKeys {.threadvar.}: seq[string]
 var calls {.threadvar.}: int
-proc report(model, key: string) = unknownKeys.add model & "." & key
+proc report(key: string) = unknownKeys.add key
 proc isZero(i: int): bool =
   inc calls
   result = i == 0
@@ -59,7 +59,7 @@ let back = must(fromJson("""{"name":"Ada","nested":[null,{"data":[1,2.0]}],"user
 let profile = back
 assert profile.firstName == "Ada" and profile.id == 2 and profile.quota == 3
 assert profile.secret == "" and profile.memo == ""
-assert unknownKeys == @["ProfileIn.nested"]
+assert unknownKeys == @["nested"]
 let profileOut = ProfileOut(firstName: profile.firstName, id: profile.id, quota: profile.quota,
     memo: profile.memo, secret: profile.secret)
 assert must(toJson(profileOut)) == """{"first_name":"Ada","user-id":2,"quota":3}"""
@@ -137,8 +137,8 @@ let names = """{"testCamel":0,"FIRST-NAME":0,"test-kebab":0,"TestPascal":0,"test
 assert must(toJson(default(Names))) == names
 discard must(fromJson(names, Names))
 
-proc strict(model: static[string]; field: string) {.raises: SerdeFailure.} =
-  reject(unknownField, model & ": unknown field " & field)
+proc strict(field: string) {.raises: SerdeFailure.} =
+  reject(unknownField, "unknown field " & field)
 proc readNumber[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
 type Entry {.deserialize(onUnknownKeys(strict)).} = object
   number {.deserializeWith(readNumber).}: int

@@ -92,7 +92,7 @@ template checkOkAllSplits(wire, T, verify: untyped; budget: DecodeLimits = Defau
         verify
 
 var observedUnknown {.threadvar.}: seq[string]
-proc recordUnknown(model, key: string) =
+proc recordUnknown(key: string) =
   observedUnknown.add key
 
 type

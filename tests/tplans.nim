@@ -25,7 +25,7 @@ for first in 0 .. 15:
 
 func zero(n: int): bool = n == 0
 var reported {.threadvar.}: string
-proc report(model, key: string) = reported = key
+proc report(key: string) = reported = key
 
 type
   Header = object
