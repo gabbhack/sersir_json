@@ -3,7 +3,7 @@ import sersir
 
 type
   UserId* = distinct int
-  User* {.denyUnknownFields.} = object
+  User* {.serde(denyUnknownFields).} = object
     id*: UserId
     name*: string
     active*: bool
@@ -18,5 +18,3 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[UserId]): UserId {.rais
   let n = deserialize(d, int)
   if n <= 0: reject(invalidValue, "expected positive id")
   result = UserId(n)
-
-deriveSerde(User)
