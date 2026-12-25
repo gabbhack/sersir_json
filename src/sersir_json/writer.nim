@@ -217,7 +217,7 @@ template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPos
   appendKey(s, index, keyLiteral(name, (B, )))
 
 proc endRecord*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add '}'
-func namedFields*[B](s: JsonWriter[B]) = discard
+func recordMode*[B](s: JsonWriter[B]): NamedLayout = NamedLayout()
 
 func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
 

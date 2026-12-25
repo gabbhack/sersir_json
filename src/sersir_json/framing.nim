@@ -1,5 +1,5 @@
 ## Shared record/array grammar for both cursors. Include after the scalar operations.
-proc namedFields*(d: Reader) = discard
+func recordMode*(d: Reader): NamedLayout = NamedLayout()
 
 proc enter(d: var Reader; c: char) {.raises: SerdeFailure.} =
   if d.depth >= min(128, d.limits.maxDepth): reject(outOfRange, "container depth exceeded")
@@ -28,8 +28,8 @@ proc closeSeq*(d: var Reader) {.raises: SerdeFailure.} =
   d.expect(']')
   dec d.depth
 proc openRecord*(d: var Reader) {.raises: SerdeFailure.} = d.enter('{')
-proc nextField*(d: var Reader; index: RecordPosition; count: int): FieldKey {.raises: SerdeFailure.} =
-  if not d.more(int(index), '}'): return NoField()
+proc nextField*(d: var Reader; index: RecordPosition; count: int): NamedField {.raises: SerdeFailure.} =
+  if not d.more(int(index), '}'): return NameEnd()
   let name = d.readString()
   d.expect(':')
   result = ByName(name: name)

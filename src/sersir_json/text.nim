@@ -13,10 +13,6 @@ func checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
 
 when not defined(sersirJsonOwnedKeys):
   import sersir/keys
-
-  func lookup*(key: openArray[char]; names: openArray[string]): KnownKey {.inline.} =
-    result = matchField(key, names)
-
   export keys
 
   func ownedKey*(key: openArray[char]): string =
@@ -27,7 +23,7 @@ when not defined(sersirJsonOwnedKeys):
       names: openArray[string]; hint: SpellingHint): bool {.inline, raises: SerdeFailure.} =
     # Only ASCII identifiers have hints. Match the entire quoted name and
     # colon in this slice. No speculative advance or lookahead refill.
-    if not hint.found or pos < 0: return false
+    if not hint.found or pos < 0 or names.len == 0: return false
     let i = checkedSpelling(hint.id, names.len)
     let n = names[i].len
     var start = pos

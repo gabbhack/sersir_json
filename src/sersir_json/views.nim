@@ -267,45 +267,35 @@ include framing
 
 # Retain a baseline for adapter conformance and allocation benchmarks.
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var ViewReader; index: RecordPosition; names: openArray[
-      string]): KnownKey {.raises: SerdeFailure.} =
-    if not d.more(int(index), '}'): return KnownEnd()
-    var token = ""
-    let run = d.scanText(true, token)
-    let last = d.pos - 2
-    d.expect(':')
-    if not run.plain: result = lookup(token, names)
-    else: result = lookup(d.input.toOpenArray(run.first, last), names)
-
   # Decode only on a prediction miss. Fill the caller's result in place:
-  # PlanUnknown may own a string, whereas the common PlanHit never needs one.
-  proc readUnpredictedKey(d: var ViewReader; names: openArray[string]; plan: openArray[int];
-      canSkip: bool; dest: out PlanMatch) {.raises: SerdeFailure.} =
+  # MatchUnknown may own a string, whereas the common MatchHit never needs one.
+  proc readUnpredictedKey(d: var ViewReader; names: openArray[string]; plan: openArray[KeyPlanEntry];
+      canSkip: bool; dest: out MatchedField) {.raises: SerdeFailure.} =
     var hit = SpellingHint(found: false)
     var token = ""
     let run = d.scanText(true, token)
     let last = d.pos - 2
     d.expect(':')
-    if not run.plain: hit = plannedIndex(token, names, plan)
-    else: hit = plannedIndex(d.input.toOpenArray(run.first, last), names, plan)
+    if not run.plain: hit = matchKey(token, names, plan)
+    else: hit = matchKey(d.input.toOpenArray(run.first, last), names, plan)
     if hit.found:
-      dest = PlanHit(spelling: hit.id)
+      dest = MatchHit(spelling: hit.id)
       return
     if canSkip:
       # atPath evaluates its name only if skipValue raises. The input is
       # immutable, so the slice is still available after any nested skip.
       atPath(if not run.plain: token else: ownedKey(d.input.toOpenArray(run.first, last))):
         d.skipValue()
-      dest = PlanSkipped()
+      dest = MatchSkipped()
       return
     let unknown = if not run.plain: move(token) else: ownedKey(d.input.toOpenArray(run.first, last))
-    dest = PlanUnknown(name: ensureMove(unknown))
+    dest = MatchUnknown(name: ensureMove(unknown))
 
-  proc nextPlannedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
-      plan: openArray[int]; canSkip: bool): PlanMatch {.inline, raises: SerdeFailure.} =
-    if not d.more(int(index), '}'): return PlanEnd()
+  proc nextMatchedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.inline, raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return MatchEnd()
     if expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected):
-      return PlanHit(spelling: expected.id)
+      return MatchHit(spelling: expected.id)
     d.readUnpredictedKey(names, plan, canSkip, result)
 
 func checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFailure.} =
