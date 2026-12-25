@@ -107,15 +107,20 @@ proc byteStart(bytes: openArray[byte]): uint {.raises: SerdeFailure.} =
   if bytes.len == 0: reject(invalidValue, "empty bytes")
   if bytes == [0'u8, 255]: return 1'u
   result = cast[uint](addr bytes[0])
-proc textHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readChars(textStart)
-proc byteHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readByteSlice(byteStart)
+type
+  TextHook = object
+  ByteHook = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[uint]; c: typedesc[TextHook]): uint {.raises: SerdeFailure.} =
+  d.readChars(textStart)
+proc deserialize[D: Deserializer](d: var D; t: typedesc[uint]; c: typedesc[ByteHook]): uint {.raises: SerdeFailure.} =
+  d.readByteSlice(byteStart)
 
 type
   TextProbe {.deserialize.} = object
-    start {.deserializeWith(textHook).}: uint
+    start {.with(TextHook).}: uint
     id: int
   ByteProbe {.deserialize.} = object
-    start {.deserializeWith(byteHook).}: uint
+    start {.with(ByteHook).}: uint
     id: int
 proc checkHooks() =
   var text = """{"start":"sample","id":7}"""

@@ -13,12 +13,10 @@ func defaultFor[T: HasDefault](): T =
   when T is int: result = 42
   else: result = default(T)
 
-proc writeShift[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc readShift[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
-
 type Offset = object
-proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeShift(v, s)
-proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
+proc serialize*[S: Serializer](s: var S; v: int; codec: typedesc[Offset]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; codec: typedesc[Offset]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type
   ProfileOut* {.serialize(renameAll(SnakeCase), skipPrivate).} = object
@@ -44,8 +42,8 @@ type
     oldName {.renameSerialize("new").}: int
     note: int
   Event {.serde.} = object
-    stamp {.deserWith(Offset).}: int
-    delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
+    stamp {.with(Offset).}: int
+    delta {.with(Offset).}: int
     `type`: string
   Answer {.serde.} = object
     case success {.untagged.}: bool
@@ -88,8 +86,11 @@ let nestedJson = """{"two":{"three":{"four":{"five":{"six":{"seven":{}}}}}}}"""
 let deep = must(fromJson(nestedJson, One))
 assert must(toJson(deep)) == nestedJson
 
-proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
-proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
+type NoteCodec = object
+proc serialize[S: Serializer](s: var S; v: Opt[string]; c: typedesc[NoteCodec]) {.raises: SerdeFailure.} = serialize(s, v)
+proc deserialize[D: Deserializer](d: var D; t: typedesc[Opt[string]]; c: typedesc[NoteCodec]): Opt[
+    string] {.raises: SerdeFailure.} =
+  deserialize(d, Opt[string])
 
 type
   RedactedIn {.deserialize.} = object
@@ -105,7 +106,7 @@ type
     title*: string
     private: int
   Notes {.serde.} = object
-    note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
+    note {.with(NoteCodec).}: Opt[string]
     more: seq[Opt[string]]
   Flag {.serde.} = object
     case hasValue {.untagged.}: bool
@@ -139,9 +140,11 @@ discard must(fromJson(names, Names))
 
 proc strict(field: string) {.raises: SerdeFailure.} =
   reject(unknownField, "unknown field " & field)
-proc readNumber[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
+type NumberCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[NumberCodec]): int {.raises: SerdeFailure.} =
+  deserialize(d, int)
 type Entry {.deserialize(onUnknownKeys(strict)).} = object
-  number {.deserializeWith(readNumber).}: int
+  number {.with(NumberCodec).}: int
 let forward = must(fromJson("""{"future":[1,{"k":null}],"title":"kept"}""", PublicInput))
 assert forward.title == "kept"
 let unexpected = rejected(fromJson("""{"new/key":true}""", Entry))
