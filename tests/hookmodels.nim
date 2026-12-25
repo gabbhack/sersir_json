@@ -7,5 +7,5 @@ type Counter* {.serde.} = object
   id* {.serializeWith(writeId), deserializeWith(readId).}: int
 
 func omit*(token: string): bool = true
-type Item* {.serde.} = object
+type Item* {.serialize.} = object
   token* {.skipSerializeIf(`omit`).}: string

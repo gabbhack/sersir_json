@@ -103,7 +103,7 @@ type
     id: int
     ignored {.skipped, aliases("old_ign").}: int
 
-  WithSkipDeser {.serde.} = object
+  WithSkipDeser {.deserialize.} = object
     id: int
     ignored {.skipDeserializing, aliases("old_ign").}: int
 
