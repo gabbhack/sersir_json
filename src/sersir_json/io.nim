@@ -232,6 +232,19 @@ when not defined(sersirJsonOwnedKeys):
   proc nextMatchedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
       plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
     if not d.more(int(index), '}'): return MatchEnd()
+    if names.len == 0 and canSkip:
+      let c = d.peek()
+      if c != '"': d.unexpectedValue(c, "expected \"")
+      let tok = d.stringToken()
+      if not tok.plain: validateScalarToken(d.bytes(tok), d.limits)
+      let owner = if tok.spilled: d.scratch else: d.buf
+      let first = if tok.spilled: 0 else: tok.first
+      let last = if tok.spilled: owner.len - 1 else: d.pos - 1
+      d.expect(':')
+      atPath(if tok.plain: ownedKey(owner.toOpenArray(first + 1, last - 1))
+        else: parseStringToken(owner.toOpenArray(first, last), d.limits)):
+        d.skipValue()
+      return MatchSkipped()
     if expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected):
       return MatchHit(spelling: expected.id)
     var hit = SpellingHint(found: false)
