@@ -229,23 +229,11 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
 include framing
 
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var Reader; index: RecordPosition; names: openArray[
-      string]): KnownKey {.raises: SerdeFailure.} =
-    if not d.more(int(index), '}'): return KnownEnd()
-    let c = d.peek()
-    if c != '"': d.unexpectedValue(c, "expected \"")
-    block:
-      let tok = d.stringToken()
-      let input = d.bytes(tok)
-      if tok.plain: result = lookup(input.toOpenArray(1, input.len - 2), names)
-      else: result = lookup(parseStringToken(input, d.limits), names)
-    d.expect(':')
-
-  proc nextPlannedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
-      plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
-    if not d.more(int(index), '}'): return PlanEnd()
+  proc nextMatchedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return MatchEnd()
     if expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected):
-      return PlanHit(spelling: expected.id)
+      return MatchHit(spelling: expected.id)
     var hit = SpellingHint(found: false)
     let c = d.peek()
     if c != '"': d.unexpectedValue(c, "expected \"")
@@ -253,13 +241,13 @@ when not defined(sersirJsonOwnedKeys):
     var decoded = ""
     block:
       let input = d.bytes(tok)
-      if tok.plain: hit = plannedIndex(input.toOpenArray(1, input.len - 2), names, plan)
+      if tok.plain: hit = matchKey(input.toOpenArray(1, input.len - 2), names, plan)
       else:
         decoded = parseStringToken(input, d.limits)
-        hit = plannedIndex(decoded, names, plan)
+        hit = matchKey(decoded, names, plan)
     if hit.found:
       d.expect(':')
-      return PlanHit(spelling: hit.id)
+      return MatchHit(spelling: hit.id)
     # Retain a COW owner, never a slice across a possible refill. For a
     # successful skip within one block this creates no string allocation.
     let owner = if not tok.plain: move(decoded) elif tok.spilled: d.scratch else: d.buf
@@ -268,9 +256,9 @@ when not defined(sersirJsonOwnedKeys):
     d.expect(':')
     if canSkip:
       atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()
-      return PlanSkipped()
+      return MatchSkipped()
     let unknown = ownedKey(owner.toOpenArray(first, last))
-    result = PlanUnknown(name: ensureMove(unknown))
+    result = MatchUnknown(name: ensureMove(unknown))
 
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
     limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
