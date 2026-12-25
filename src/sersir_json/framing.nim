@@ -3,17 +3,19 @@ proc namedFields*(d: Reader) = discard
 
 proc enter(d: var Reader; c: char) {.raises: SerdeFailure.} =
   if d.depth >= min(128, d.limits.maxDepth): reject(outOfRange, "container depth exceeded")
-  d.expect(c, wrongType)
+  let got = d.peek()
+  if got != c: d.unexpectedValue(got, "expected " & $c)
+  inc d.pos
   inc d.depth
 
 proc more(d: var Reader; index: int; closing: char): bool {.raises: SerdeFailure.} =
   let c = d.peek()
   if c == closing: return false
+  if c == '\0': reject(invalidSyntax, "unexpected end of input")
+  if index != 0 and c != ',': reject(invalidSyntax, "expected ,")
   if index >= d.limits.maxItems or d.limits.maxTotalItems == 0:
     reject(outOfRange, "container item limit exceeded")
-  if index != 0:
-    if c != ',': reject(invalidSyntax, "expected ,")
-    inc d.pos
+  if index != 0: inc d.pos
   dec d.limits.maxTotalItems
   result = true
 

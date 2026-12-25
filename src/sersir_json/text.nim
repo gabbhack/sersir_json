@@ -8,6 +8,8 @@ else:
   import sersir_json/scan
   export scan
 
+const TokenStops* = {' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}
+
 func checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
   if validateUtf8(text) != -1: reject(invalidValue, "invalid UTF-8")
 

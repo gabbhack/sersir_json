@@ -62,10 +62,13 @@ proc serialize*[S: Serializer](s: var S; v: TextView) {.raises: SerdeFailure.} =
   if v.shared: s.writePlainText(v.chars)
   else: serialize(s, v.chars)
 
-func peek(d: var ViewReader): char {.inline.} =
+func peek(d: var ViewReader): char {.inline, raises: SerdeFailure.} =
   while d.pos >= 0 and d.pos < d.input.len:
     let c = d.input[d.pos]
-    if c > ' ' or c notin {' ', '\t', '\r', '\n'}: return c
+    if c > ' ': return c
+    if c notin {' ', '\t', '\r', '\n'}:
+      if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
+      return c
     inc d.pos
   result = '\0'
 
@@ -73,11 +76,42 @@ func expect(d: var ViewReader; c: char; kind = invalidSyntax) {.inline, raises: 
   if d.peek() != c: reject(kind, "expected " & $c)
   inc d.pos
 
+func checkTokenEnd(d: var ViewReader) {.inline, raises: SerdeFailure.} =
+  if d.pos >= 0 and d.pos < d.input.len:
+    let c = d.input[d.pos]
+    if c notin TokenStops:
+      if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
+      reject(invalidSyntax, "unexpected character after token")
+
 func keyword(d: var ViewReader; word: string) {.raises: SerdeFailure.} =
   for c in word:
     if d.pos < 0 or d.pos >= d.input.len or d.input[d.pos] != c:
       reject(invalidSyntax, "invalid JSON keyword")
     inc d.pos
+
+func bareKeyword(d: var ViewReader; word: string) {.inline, raises: SerdeFailure.} =
+  d.keyword(word)
+  d.checkTokenEnd()
+
+func number(d: var ViewReader) {.raises: SerdeFailure.}
+
+func skipBareScalar(d: var ViewReader) {.raises: SerdeFailure.} =
+  case d.peek()
+  of 'n': d.bareKeyword("null")
+  of 't': d.bareKeyword("true")
+  of 'f': d.bareKeyword("false")
+  of '-', '0'..'9': d.number()
+  else: reject(invalidSyntax, "expected a JSON value")
+
+func unexpectedValue(d: var ViewReader; c: char; expected: string) {.noreturn, raises: SerdeFailure.} =
+  case c
+  of '"', '[', '{': reject(wrongType, expected)
+  of 't', 'f', 'n', '-', '0'..'9':
+    d.skipBareScalar()
+    reject(wrongType, expected)
+  else:
+    if c == '\0': reject(invalidSyntax, "unexpected end of input")
+    reject(invalidSyntax, "expected a JSON value")
 
 func hex4(d: var ViewReader): int {.raises: SerdeFailure.} =
   result = 0
@@ -176,7 +210,9 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
 func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.raises: SerdeFailure.} =
   # Return the start of a plain slice ending just before the closing quote.
   # Escaped tokens have no offset; validate even when not keeping the bytes.
-  d.expect('"', wrongType)
+  let c0 = d.peek()
+  if c0 != '"': d.unexpectedValue(c0, "expected \"")
+  inc d.pos
   let first = d.pos
   var nonAscii = false
   if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
@@ -237,30 +273,25 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextView]): TextView {.
   result = d.readTextView()
 
 func readBool*(d: var ViewReader): bool {.raises: SerdeFailure.} =
-  case d.peek()
-  of 't': d.keyword("true"); result = true
-  of 'f': d.keyword("false"); result = false
-  else: reject(wrongType, "expected boolean")
+  let c = d.peek()
+  case c
+  of 't': d.bareKeyword("true"); result = true
+  of 'f': d.bareKeyword("false"); result = false
+  else: d.unexpectedValue(c, "expected boolean")
 
 func readPresence*(d: var ViewReader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
-  if not result: d.keyword("null")
+  if not result: d.bareKeyword("null")
 
 include numbers
 
 func finishRead*(d: var ViewReader) {.raises: SerdeFailure.} =
-  discard d.peek()
-  if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] == '\0': reject(invalidSyntax, "raw NUL in JSON")
-  if d.pos != d.input.len: reject(trailingData, "expected end of input")
+  if d.peek() != '\0': reject(trailingData, "expected end of input")
 
 func skipKey(d: var ViewReader) {.raises: SerdeFailure.} = discard d.skipText()
 func skipScalar(d: var ViewReader) {.raises: SerdeFailure.} =
-  case d.peek()
-  of '"': discard d.skipText()
-  of 'n': d.keyword("null")
-  of 't', 'f': discard d.readBool()
-  of '-', '0'..'9': d.number()
-  else: reject(invalidSyntax, "expected a JSON value")
+  if d.peek() == '"': discard d.skipText()
+  else: d.skipBareScalar()
 
 type Reader = ViewReader
 include framing
@@ -312,12 +343,45 @@ func checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFai
   limits.checkLimits()
   if input.len > limits.maxInputBytes: reject(outOfRange, "input byte limit exceeded")
 
-func validateScalar*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
-  ## For stream tokens, including arbitrary-precision numbers in skipped fields.
-  checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, mode: readOwned)
+func tokenReader(input: openArray[char]; limits: DecodeLimits): ViewReader {.inline.} =
+  ViewReader(input: input, limits: limits, mode: readOwned)
+
+func parseStringToken*(input: openArray[char]; limits: DecodeLimits): string {.raises: SerdeFailure.} =
+  ## Decode one isolated string token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readString()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseBoolToken*(input: openArray[char]; limits: DecodeLimits): bool {.raises: SerdeFailure.} =
+  ## Decode one isolated boolean token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readBool()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseIntToken*(input: openArray[char]; limits: DecodeLimits): int64 {.raises: SerdeFailure.} =
+  ## Decode one isolated signed integer token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readInt()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseUIntToken*(input: openArray[char]; limits: DecodeLimits): uint64 {.raises: SerdeFailure.} =
+  ## Decode one isolated unsigned integer token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readUInt()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseFloatToken*[F: SomeFloat](input: openArray[char]; t: typedesc[F];
+    limits: DecodeLimits): F {.raises: SerdeFailure.} =
+  ## Decode one isolated float token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readFloat(F)
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func validateScalarToken*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
+  ## Validate one isolated scalar token, including arbitrary-precision numbers in skipped fields.
+  var d = tokenReader(input, limits)
   d.skipScalar()
-  d.finishRead()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
 
 proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
     limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
