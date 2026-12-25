@@ -57,7 +57,7 @@ type
   Open {.serde.} = object
     id {.aliases("old").}: int
     flag {.defaultValue: true.}: bool
-    note: Opt[string]
+    note {.defaultValue.}: Opt[string]
   Strict {.deserialize(denyUnknownFields, renameAll(SnakeCase)).} = object
     userId: int
     ignored {.skipDeserializing, aliases("old").}: bool

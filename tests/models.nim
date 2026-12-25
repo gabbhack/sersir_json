@@ -8,7 +8,7 @@ type
     name*: string
     active*: bool
     scores*: seq[int8]
-    alias*: Opt[string]
+    alias* {.defaultValue.}: Opt[string]
 
 proc serialize*[S: Serializer](s: var S; x: UserId) {.raises: SerdeFailure.} =
   if int(x) <= 0: reject(invalidValue, "expected positive id")
