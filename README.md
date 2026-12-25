@@ -123,7 +123,7 @@ import sersir, sersir_json, std/assertions
 type
   Id {.serde(transparent).} = object
     value: int
-  Header = object
+  Header {.flattenable.} = object
     id: Id
   Row {.serde.} = object
     header {.flatten.}: Header

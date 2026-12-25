@@ -28,7 +28,7 @@ var reported {.threadvar.}: string
 proc report(model, key: string) = reported = key
 
 type
-  Header = object
+  Header {.flattenable.} = object
     id {.aliases("old/~").}: int
     title {.renamed("a\"b\\c\t\n\b\f\r\x1fλ").}: string
   ItemOut {.serialize.} = object
