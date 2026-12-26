@@ -151,3 +151,35 @@ for text in [valid, indented]:
   for prefix in 4096 - text.len .. 4096:
     let back = must(readJson(newStringStream(repeat(" ", prefix) & text), Tiny, exact))
     assert back.id == 7 and back.ok
+
+# R5: Escaped keys across stack-buffer (<=512) and overflow (>512) sizes,
+# including 2/3/4-byte Unicode escapes and surrogate pairs, on buffer and stream.
+type UnicodeKeys {.serde.} = object
+  accent {.renamed("caf\xc3\xa9").}: int
+  snow {.renamed("\xe2\x98\x83").}: int
+  grin {.renamed("\xf0\x9f\x98\x80").}: int
+
+let uniWire = """{"caf\u00e9":1,"\u2603":2,"\uD83D\uDE00":3}"""
+let uniBuf = must(fromJson(uniWire, UnicodeKeys))
+assert uniBuf.accent == 1 and uniBuf.snow == 2 and uniBuf.grin == 3
+let uniStream = must(readJson(newStringStream(uniWire), UnicodeKeys))
+assert uniStream.accent == 1 and uniStream.snow == 2 and uniStream.grin == 3
+
+for rawKey in [repeat("u", 600) & "\\u002f~", "\\u0075" & repeat("u", 600) & "\\u002f~",
+    "\\u00e9\\u2603\\uD83D\\uDE00\\u002f~"]:
+  let decKey = rawKey.replace("\\u002f", "/").replace("\\u0075", "u")
+    .replace("\\u00e9", "\xc3\xa9").replace("\\u2603", "\xe2\x98\x83").replace("\\uD83D\\uDE00", "\xf0\x9f\x98\x80")
+  let escPath = "/" & decKey.replace("~", "~0").replace("/", "~1")
+  let okWire = "{\"" & rawKey & "\":[1,2],\"id\":7,\"ok\":true}"
+  assert must(fromJson(okWire, Tiny)).id == 7
+  assert must(readJson(newStringStream(okWire), Tiny)).ok
+  assert rejected(fromJson(okWire, Strict)).path == escPath
+  assert rejected(readJson(newStringStream(okWire), Strict)).path == escPath
+  let obsWire = "{\"" & rawKey & "\":[1,2],\"id\":7}"
+  reported = ""
+  assert must(fromJson(obsWire, Observed)).id == 7 and reported == decKey
+  reported = ""
+  assert must(readJson(newStringStream(obsWire), Observed)).id == 7 and reported == decKey
+  let failWire = "{\"" & rawKey & "\":[1,],\"id\":7,\"ok\":true}"
+  assert rejected(fromJson(failWire, Tiny)).path == escPath
+  assert rejected(readJson(newStringStream(failWire), Tiny)).path == escPath

@@ -124,6 +124,12 @@ proc run() {.raises: SerdeFailure.} =
       measureSpread("json/Empty/" & tag, 4000, readEmpty, noAlloc = earlySkip or count == 0)
       measureSpread("json-stream/Empty/" & tag, 2000, streamEmpty)
 
+  wire = buildWithUnknowns(true, 8, 6, escaped = true)
+  measureSpread("json/Row/8x6-escaped", 3000, readRow, noAlloc = earlySkip)
+  wire = buildWithUnknowns(true, 8, 64, escaped = true)
+  measureSpread("json/Row/8x64-escaped", 3000, readRow, noAlloc = earlySkip)
+  measureSpread("json-stream/Row/8x64-escaped", 2000, streamRow)
+
   wire = buildWithUnknowns(false, 8, 64, escaped = true)
   measureSpread("json/Empty/8x64-escaped", 3000, readEmpty, noAlloc = earlySkip)
 

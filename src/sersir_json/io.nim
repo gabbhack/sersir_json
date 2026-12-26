@@ -251,26 +251,39 @@ when not defined(sersirJsonOwnedKeys):
     let c = d.peek()
     if c != '"': d.unexpectedValue(c, "expected \"")
     let tok = d.stringToken()
+    var keyBuf = default(array[KeyStackSize, char])
+    var keyLen = 0
+    var overflow = false
     var decoded = ""
+    let needOverflow = not canSkip or maxNameLen(names) > keyBuf.len
     block:
       let input = d.bytes(tok)
-      if tok.plain: hit = matchKey(input.toOpenArray(1, input.len - 2), names, plan)
+      if tok.plain:
+        hit = matchKey(input.toOpenArray(1, input.len - 2), names, plan)
       else:
-        decoded = parseStringToken(input, d.limits)
-        hit = matchKey(decoded, names, plan)
+        parseStringTokenInto(input, d.limits, keyBuf, keyLen, overflow, decoded, needOverflow)
+        if not overflow:
+          hit = matchKey(keyBuf.toOpenArray(0, keyLen - 1), names, plan)
+        elif needOverflow:
+          hit = matchKey(decoded, names, plan)
     if hit.found:
       d.expect(':')
       return MatchHit(spelling: hit.id)
     # Retain a COW owner, never a slice across a possible refill. For a
     # successful skip within one block this creates no string allocation.
-    let owner = if not tok.plain: move(decoded) elif tok.spilled: d.scratch else: d.buf
-    let first = if not tok.plain: 0 elif tok.spilled: 1 else: tok.first + 1
-    let last = if not tok.plain: owner.len - 1 elif tok.spilled: owner.len - 2 else: d.pos - 2
+    let owner = if tok.spilled: d.scratch else: d.buf
+    let first = if tok.spilled: 0 else: tok.first
+    let last = if tok.spilled: owner.len - 1 else: d.pos - 1
     d.expect(':')
     if canSkip:
-      atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()
+      atPath(if tok.plain: ownedKey(owner.toOpenArray(first + 1, last - 1))
+        else: parseStringToken(owner.toOpenArray(first, last), d.limits)):
+        d.skipValue()
       return MatchSkipped()
-    let unknown = ownedKey(owner.toOpenArray(first, last))
+    let unknown =
+      if tok.plain: ownedKey(owner.toOpenArray(first + 1, last - 1))
+      elif overflow: move(decoded)
+      else: ownedKey(keyBuf.toOpenArray(0, keyLen - 1))
     result = MatchUnknown(name: ensureMove(unknown))
 
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
