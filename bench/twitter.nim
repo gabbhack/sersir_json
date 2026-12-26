@@ -4,8 +4,6 @@ import std/[cmdline, opt, syncio]
 import sersir, sersir_json
 import measure
 
-func absent[T](value: Opt[T]): bool = value.isNone
-
 # Full owned schema for this corpus. Preserve explicit nulls; only omit keys
 # that can be absent. Reject unknowns so a new field cannot silently disappear.
 type
@@ -17,7 +15,7 @@ type
   Links {.serde(denyUnknownFields).} = object
     urls: seq[Url]
   UserEntities {.serde(denyUnknownFields).} = object
-    url {.skipSerializeIf(absent).}: Opt[Links]
+    url {.omitNone.}: Opt[Links]
     description: Links
   User {.serde(denyUnknownFields, renameAll(SnakeCase)).} = object
     id: uint64
@@ -37,7 +35,7 @@ type
     profileBackgroundColor, profileBackgroundImageUrl, profileBackgroundImageUrlHttps: string
     profileBackgroundTile: bool
     profileImageUrl, profileImageUrlHttps: string
-    profileBannerUrl {.skipSerializeIf(absent).}: Opt[string]
+    profileBannerUrl {.omitNone.}: Opt[string]
     profileLinkColor, profileSidebarBorderColor, profileSidebarFillColor, profileTextColor: string
     profileUseBackgroundImage, defaultProfile, defaultProfileImage: bool
     following, followRequestSent, notifications: bool
@@ -61,14 +59,14 @@ type
     mediaUrl, mediaUrlHttps, url, displayUrl, expandedUrl: string
     kind {.renamed("type").}: string
     sizes: Sizes
-    sourceStatusId {.skipSerializeIf(absent).}: Opt[uint64]
-    sourceStatusIdStr {.skipSerializeIf(absent).}: Opt[string]
+    sourceStatusId {.omitNone.}: Opt[uint64]
+    sourceStatusIdStr {.omitNone.}: Opt[string]
   Entities {.serde(denyUnknownFields, renameAll(SnakeCase)).} = object
     hashtags: seq[Hashtag]
     symbols: seq[string] # always empty here
     urls: seq[Url]
     userMentions: seq[Mention]
-    media {.skipSerializeIf(absent).}: Opt[seq[Media]]
+    media {.omitNone.}: Opt[seq[Media]]
   Status {.serde(denyUnknownFields, renameAll(SnakeCase)).} = ref object
     metadata: Metadata
     createdAt: string
@@ -81,11 +79,11 @@ type
     inReplyToUserIdStr, inReplyToScreenName: Opt[string]
     user: User
     geo, coordinates, place, contributors: Opt[string] # always null here
-    retweetedStatus {.skipSerializeIf(absent).}: Opt[Status]
+    retweetedStatus {.omitNone.}: Opt[Status]
     retweetCount, favoriteCount: int
     entities: Entities
     favorited, retweeted: bool
-    possiblySensitive {.skipSerializeIf(absent).}: Opt[bool]
+    possiblySensitive {.omitNone.}: Opt[bool]
     lang: string
   SearchMetadata {.serde(denyUnknownFields, renameAll(SnakeCase)).} = object
     completedIn: float64
