@@ -1,11 +1,13 @@
 import sersir
 
-proc writeId*[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc readId*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
+type IdCodec* = object
+proc serialize*[S: Serializer](s: var S; v: int; c: typedesc[IdCodec]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[IdCodec]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type Counter* {.serde.} = object
-  id* {.serializeWith(writeId), deserializeWith(readId).}: int
+  id* {.with(IdCodec).}: int
 
 func omit*(token: string): bool = true
-type Item* {.serde.} = object
+type Item* {.serialize.} = object
   token* {.skipSerializeIf(`omit`).}: string

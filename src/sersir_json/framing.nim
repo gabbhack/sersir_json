@@ -1,19 +1,34 @@
 ## Shared record/array grammar for both cursors. Include after the scalar operations.
-proc namedFields*(d: Reader) = discard
+func recordMode*(d: Reader): NamedLayout = NamedLayout()
+
+proc peekKind*(d: var Reader): ValueKind {.raises: SerdeFailure.} =
+  ## Inspect the kind of the next JSON value without consuming it.
+  let c = d.peek()
+  case c
+  of 'n': result = vkNull
+  of 't', 'f': result = vkBool
+  of '-', '0'..'9': result = vkNumber
+  of '"': result = vkString
+  of '[': result = vkArray
+  of '{': result = vkObject
+  of '\0': reject(invalidSyntax, "unexpected end of input")
+  else: reject(invalidSyntax, "expected a JSON value")
 
 proc enter(d: var Reader; c: char) {.raises: SerdeFailure.} =
   if d.depth >= min(128, d.limits.maxDepth): reject(outOfRange, "container depth exceeded")
-  d.expect(c, wrongType)
+  let got = d.peek()
+  if got != c: d.unexpectedValue(got, "expected " & $c)
+  inc d.pos
   inc d.depth
 
 proc more(d: var Reader; index: int; closing: char): bool {.raises: SerdeFailure.} =
   let c = d.peek()
   if c == closing: return false
+  if c == '\0': reject(invalidSyntax, "unexpected end of input")
+  if index != 0 and c != ',': reject(invalidSyntax, "expected ,")
   if index >= d.limits.maxItems or d.limits.maxTotalItems == 0:
     reject(outOfRange, "container item limit exceeded")
-  if index != 0:
-    if c != ',': reject(invalidSyntax, "expected ,")
-    inc d.pos
+  if index != 0: inc d.pos
   dec d.limits.maxTotalItems
   result = true
 
@@ -28,8 +43,8 @@ proc closeSeq*(d: var Reader) {.raises: SerdeFailure.} =
   d.expect(']')
   dec d.depth
 proc openRecord*(d: var Reader) {.raises: SerdeFailure.} = d.enter('{')
-proc nextField*(d: var Reader; index: RecordPosition; count: int): FieldKey {.raises: SerdeFailure.} =
-  if not d.more(int(index), '}'): return NoField()
+proc nextField*(d: var Reader; index: RecordPosition; count: int): NamedField {.raises: SerdeFailure.} =
+  if not d.more(int(index), '}'): return NameEnd()
   let name = d.readString()
   d.expect(':')
   result = ByName(name: name)
