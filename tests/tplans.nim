@@ -183,3 +183,33 @@ for rawKey in [repeat("u", 600) & "\\u002f~", "\\u0075" & repeat("u", 600) & "\\
   let failWire = "{\"" & rawKey & "\":[1,],\"id\":7,\"ok\":true}"
   assert rejected(fromJson(failWire, Tiny)).path == escPath
   assert rejected(readJson(newStringStream(failWire), Tiny)).path == escPath
+
+# R8: >512-byte known keys (516-byte ASCII & 515-byte surrogate pair crossing 512B)
+# with plain, escaped, out-of-order, and duplicate spellings.
+const LongKey516 =
+  "k0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefend"
+assert LongKey516.len == 516
+const LongSurrogate515 =
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xf0\x9f\x98\x80z"
+assert LongSurrogate515.len == 515
+type LongKnown {.serde.} = object
+  value {.renamed("k0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefend").}: int
+  grin {.renamed("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xf0\x9f\x98\x80z").}: int
+  extra: int
+
+let longPlain = "{\"" & LongKey516 & "\":42,\"" & LongSurrogate515 & "\":7,\"extra\":9}"
+assert must(fromJson(longPlain, LongKnown)).value == 42
+assert must(readJson(newStringStream(longPlain), LongKnown)).grin == 7
+let longEsc = "{\"extra\":9,\"" & repeat("a", 510) & "\\uD83D\\uDE00z\":7,\"\\u006b" & LongKey516[1 .. ^1] & "\":42}"
+let longEscBuf = must(fromJson(longEsc, LongKnown))
+assert longEscBuf.value == 42 and longEscBuf.grin == 7 and longEscBuf.extra == 9
+let longEscStream = must(readJson(newStringStream(longEsc), LongKnown))
+assert longEscStream.value == 42 and longEscStream.grin == 7 and longEscStream.extra == 9
+let longDup = "{\"" & LongKey516 & "\":1,\"\\u006b" & LongKey516[1 .. ^1] & "\":2,\"" & LongSurrogate515 & "\":7,\"extra\":9}"
+assert rejected(fromJson(longDup, LongKnown)).kind == duplicateField
+assert rejected(readJson(newStringStream(longDup), LongKnown)).kind == duplicateField
+let surDup = "{\"" & LongKey516 & "\":1,\"" & LongSurrogate515 & "\":7,\"" & repeat("a", 510) & "\\uD83D\\uDE00z\":8,\"extra\":9}"
+assert rejected(fromJson(surDup, LongKnown)).kind == duplicateField
+assert rejected(readJson(newStringStream(surDup), LongKnown)).kind == duplicateField
+assert rejected(fromJson(longEsc, LongKnown, DecodeLimits(maxStringBytes: 514))).kind == outOfRange
+assert rejected(readJson(newStringStream(longEsc), LongKnown, DecodeLimits(maxStringBytes: 514))).kind == outOfRange
