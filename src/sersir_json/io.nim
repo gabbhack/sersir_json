@@ -229,6 +229,39 @@ proc finishRead*(d: var Reader) {.raises: SerdeFailure.} =
 include framing
 
 when not defined(sersirJsonOwnedKeys):
+  proc readEscapedField(d: var Reader; tok: Token; names: openArray[string];
+      plan: openArray[KeyPlanEntry]; canSkip: bool; dest: out MatchedField) {.noinline, raises: SerdeFailure.} =
+    var hit = SpellingHint(found: false)
+    var keyBuf = default(array[KeyStackSize, char])
+    var keyLen = 0
+    var overflow = false
+    var keepOverflow = false
+    var decoded = ""
+    block:
+      let input = d.bytes(tok)
+      parseStringTokenInto(input, d.limits, keyBuf, keyLen, overflow, decoded, keepOverflow, names, canSkip)
+      if not overflow:
+        hit = matchKey(keyBuf.toOpenArray(0, keyLen - 1), names, plan)
+      elif keepOverflow:
+        hit = matchKey(decoded, names, plan)
+    if hit.found:
+      d.expect(':')
+      dest = MatchHit(spelling: hit.id)
+      return
+    let owner = if tok.spilled: d.scratch else: d.buf
+    let first = if tok.spilled: 0 else: tok.first
+    let last = if tok.spilled: owner.len - 1 else: d.pos - 1
+    d.expect(':')
+    if canSkip:
+      atPath(parseStringToken(owner.toOpenArray(first, last), d.limits)):
+        d.skipValue()
+      dest = MatchSkipped()
+      return
+    let unknown =
+      if overflow: move(decoded)
+      else: ownedKey(keyBuf.toOpenArray(0, keyLen - 1))
+    dest = MatchUnknown(name: ensureMove(unknown))
+
   proc nextMatchedField*(d: var Reader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
       plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
     if not d.more(int(index), '}'): return MatchEnd()
@@ -247,44 +280,28 @@ when not defined(sersirJsonOwnedKeys):
       return MatchSkipped()
     if expectedKey(d.buf.toOpenArray(0, d.used - 1), d.pos, d.limits.maxStringBytes, names, expected):
       return MatchHit(spelling: expected.id)
-    var hit = SpellingHint(found: false)
     let c = d.peek()
     if c != '"': d.unexpectedValue(c, "expected \"")
     let tok = d.stringToken()
-    var keyBuf = default(array[KeyStackSize, char])
-    var keyLen = 0
-    var overflow = false
-    var decoded = ""
-    let needOverflow = not canSkip or maxNameLen(names) > keyBuf.len
-    block:
-      let input = d.bytes(tok)
-      if tok.plain:
+    if tok.plain:
+      var hit = SpellingHint(found: false)
+      block:
+        let input = d.bytes(tok)
         hit = matchKey(input.toOpenArray(1, input.len - 2), names, plan)
-      else:
-        parseStringTokenInto(input, d.limits, keyBuf, keyLen, overflow, decoded, needOverflow)
-        if not overflow:
-          hit = matchKey(keyBuf.toOpenArray(0, keyLen - 1), names, plan)
-        elif needOverflow:
-          hit = matchKey(decoded, names, plan)
-    if hit.found:
+      if hit.found:
+        d.expect(':')
+        return MatchHit(spelling: hit.id)
+      # Retain a COW owner, never a slice across a possible refill. For a
+      # successful skip within one block this creates no string allocation.
+      let owner = if tok.spilled: d.scratch else: d.buf
+      let first = if tok.spilled: 1 else: tok.first + 1
+      let last = if tok.spilled: owner.len - 2 else: d.pos - 2
       d.expect(':')
-      return MatchHit(spelling: hit.id)
-    # Retain a COW owner, never a slice across a possible refill. For a
-    # successful skip within one block this creates no string allocation.
-    let owner = if tok.spilled: d.scratch else: d.buf
-    let first = if tok.spilled: 0 else: tok.first
-    let last = if tok.spilled: owner.len - 1 else: d.pos - 1
-    d.expect(':')
-    if canSkip:
-      atPath(if tok.plain: ownedKey(owner.toOpenArray(first + 1, last - 1))
-        else: parseStringToken(owner.toOpenArray(first, last), d.limits)):
-        d.skipValue()
-      return MatchSkipped()
-    let unknown =
-      if tok.plain: ownedKey(owner.toOpenArray(first + 1, last - 1))
-      elif overflow: move(decoded)
-      else: ownedKey(keyBuf.toOpenArray(0, keyLen - 1))
-    result = MatchUnknown(name: ensureMove(unknown))
+      if canSkip:
+        atPath(ownedKey(owner.toOpenArray(first, last))): d.skipValue()
+        return MatchSkipped()
+      return MatchUnknown(name: ownedKey(owner.toOpenArray(first, last)))
+    d.readEscapedField(tok, names, plan, canSkip, result)
 
 proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
     limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =

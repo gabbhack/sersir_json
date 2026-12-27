@@ -262,14 +262,15 @@ func appendUtf8(buf: var array[KeyStackSize, char]; used: var int; rune: Rune) {
     putByte(buf, used, char(0x80 or (code and 0x3f)))
 
 func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen: var int;
-    overflow: var bool; overflowToken: var string; needOverflow: bool;
-    remaining: var int) {.raises: SerdeFailure.} =
+    overflow: var bool; overflowToken: var string; keepOverflow: var bool;
+    names: openArray[string]; canSkip: bool; remaining: var int) {.raises: SerdeFailure.} =
   var high = false
   var start = d.pos
   template spill() =
     if not overflow:
       overflow = true
-      if needOverflow and keyLen > 0:
+      keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
+      if keepOverflow and keyLen > 0:
         overflowToken.add keyBuf.toOpenArray(0, keyLen - 1)
   template emitByte(b: char) =
     if not overflow and keyLen >= 0 and keyLen < keyBuf.len:
@@ -277,7 +278,7 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
       inc keyLen
     else:
       spill()
-      if needOverflow: overflowToken.add b
+      if keepOverflow: overflowToken.add b
   while d.pos >= 0 and d.pos < d.input.len:
     var c = d.input[d.pos]
     inc d.pos
@@ -298,7 +299,7 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
           appendUtf8(keyBuf, keyLen, rune)
         else:
           spill()
-          if needOverflow: overflowToken.add rune
+          if keepOverflow: overflowToken.add rune
         start = d.pos
         continue
       c = unescape(code)
@@ -316,34 +317,19 @@ func copySlice(dest: var array[KeyStackSize, char]; src: openArray[char]; first,
     if i < dest.len and idx >= 0 and idx < src.len:
       dest[i] = src[idx]
 
-func scanKeyInto(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen: var int;
-    overflow: var bool; overflowToken: var string; needOverflow: bool): TextRun {.raises: SerdeFailure.} =
-  let c0 = d.peek()
-  if c0 != '"': d.unexpectedValue(c0, "expected \"")
-  inc d.pos
-  let first = d.pos
-  var nonAscii = false
-  if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
-  let stop = scanRun(d.input, first, nonAscii)
-  if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
-  let c = d.input[stop]
-  if c < ' ': reject(invalidSyntax, "unescaped control character")
-  var remaining = d.limits.maxStringBytes
+func finishEscapedPrefix(d: var ViewReader; first, stop: int; keyBuf: var array[KeyStackSize, char];
+    keyLen: var int; overflow: var bool; overflowToken: var string; keepOverflow: var bool;
+    names: openArray[string]; canSkip: bool; remaining: var int) {.raises: SerdeFailure.} =
   let prefixLen = stop - first
-  remaining.countBytes(prefixLen)
-  if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
-  if c == '"':
-    d.pos = stop + 1
-    return TextRun(plain: true, first: first)
   if prefixLen >= 0 and prefixLen <= keyBuf.len:
     copySlice(keyBuf, d.input, first, prefixLen)
     keyLen = prefixLen
   else:
     overflow = true
-    if needOverflow and prefixLen > 0: overflowToken.add d.input.toOpenArray(first, stop - 1)
+    keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
+    if keepOverflow and prefixLen > 0: overflowToken.add d.input.toOpenArray(first, stop - 1)
   d.pos = stop
-  d.escapedKey(keyBuf, keyLen, overflow, overflowToken, needOverflow, remaining)
-  result = TextRun(plain: false)
+  d.escapedKey(keyBuf, keyLen, overflow, overflowToken, keepOverflow, names, canSkip, remaining)
 
 func skipText(d: var ViewReader): TextRun {.raises: SerdeFailure.} =
   var unused = ""
@@ -412,6 +398,38 @@ include framing
 
 # Retain a baseline for adapter conformance and allocation benchmarks.
 when not defined(sersirJsonOwnedKeys):
+  # Cold path for escaped keys: kept out of line so the 512-byte stack buffer
+  # and maxNameLen check never affect the plain unescaped key fast path.
+  proc readEscapedKey(d: var ViewReader; keyStart, first, stop: int; remaining: var int;
+      names: openArray[string]; plan: openArray[KeyPlanEntry];
+      canSkip: bool; dest: out MatchedField) {.noinline, raises: SerdeFailure.} =
+    var keyBuf = default(array[KeyStackSize, char])
+    var keyLen = 0
+    var overflow = false
+    var keepOverflow = false
+    var overflowToken = ""
+    d.finishEscapedPrefix(first, stop, keyBuf, keyLen, overflow, overflowToken, keepOverflow,
+      names, canSkip, remaining)
+    let keyEnd = d.pos - 1
+    d.expect(':')
+    var hit = SpellingHint(found: false)
+    if not overflow:
+      hit = matchKey(keyBuf.toOpenArray(0, keyLen - 1), names, plan)
+    elif keepOverflow:
+      hit = matchKey(overflowToken, names, plan)
+    if hit.found:
+      dest = MatchHit(spelling: hit.id)
+      return
+    if canSkip:
+      atPath(parseStringToken(d.input.toOpenArray(keyStart, keyEnd), d.limits)):
+        d.skipValue()
+      dest = MatchSkipped()
+      return
+    let unknown =
+      if overflow: move(overflowToken)
+      else: ownedKey(keyBuf.toOpenArray(0, keyLen - 1))
+    dest = MatchUnknown(name: ensureMove(unknown))
+
   # Decode only on a prediction miss. Fill the caller's result in place:
   # MatchUnknown may own a string, whereas the common MatchHit never needs one.
   proc readUnpredictedKey(d: var ViewReader; names: openArray[string]; plan: openArray[KeyPlanEntry];
@@ -428,41 +446,38 @@ when not defined(sersirJsonOwnedKeys):
         d.skipValue()
       dest = MatchSkipped()
       return
-    let c = d.peek()
-    if c != '"': d.unexpectedValue(c, "expected \"")
+    let c0 = d.peek()
+    if c0 != '"': d.unexpectedValue(c0, "expected \"")
     let keyStart = d.pos
-    var keyBuf = default(array[KeyStackSize, char])
-    var keyLen = 0
-    var overflow = false
-    var overflowToken = ""
-    let needOverflow = not canSkip or maxNameLen(names) > keyBuf.len
-    let run = d.scanKeyInto(keyBuf, keyLen, overflow, overflowToken, needOverflow)
-    let keyEnd = d.pos - 1
-    let last = keyEnd - 1
-    d.expect(':')
-    var hit = SpellingHint(found: false)
-    if run.plain:
-      hit = matchKey(d.input.toOpenArray(run.first, last), names, plan)
-    elif not overflow:
-      hit = matchKey(keyBuf.toOpenArray(0, keyLen - 1), names, plan)
-    elif needOverflow:
-      hit = matchKey(overflowToken, names, plan)
-    if hit.found:
-      dest = MatchHit(spelling: hit.id)
+    inc d.pos
+    let first = d.pos
+    var nonAscii = false
+    if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
+    let stop = scanRun(d.input, first, nonAscii)
+    if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
+    let c = d.input[stop]
+    if c < ' ': reject(invalidSyntax, "unescaped control character")
+    var remaining = d.limits.maxStringBytes
+    remaining.countBytes(stop - first)
+    if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
+    if c == '"':
+      d.pos = stop + 1
+      let last = stop - 1
+      d.expect(':')
+      let hit = matchKey(d.input.toOpenArray(first, last), names, plan)
+      if hit.found:
+        dest = MatchHit(spelling: hit.id)
+        return
+      if canSkip:
+        # atPath evaluates its name only if skipValue raises. The input is
+        # immutable, so the slice is still available after any nested skip.
+        atPath(ownedKey(d.input.toOpenArray(first, last))):
+          d.skipValue()
+        dest = MatchSkipped()
+        return
+      dest = MatchUnknown(name: ownedKey(d.input.toOpenArray(first, last)))
       return
-    if canSkip:
-      # atPath evaluates its name only if skipValue raises. The input is
-      # immutable, so the slice is still available after any nested skip.
-      atPath(if run.plain: ownedKey(d.input.toOpenArray(run.first, last))
-        else: parseStringToken(d.input.toOpenArray(keyStart, keyEnd), d.limits)):
-        d.skipValue()
-      dest = MatchSkipped()
-      return
-    let unknown =
-      if run.plain: ownedKey(d.input.toOpenArray(run.first, last))
-      elif overflow: move(overflowToken)
-      else: ownedKey(keyBuf.toOpenArray(0, keyLen - 1))
-    dest = MatchUnknown(name: ensureMove(unknown))
+    d.readEscapedKey(keyStart, first, stop, remaining, names, plan, canSkip, dest)
 
   proc nextMatchedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
       plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.inline, raises: SerdeFailure.} =
@@ -480,19 +495,38 @@ func tokenReader(input: openArray[char]; limits: DecodeLimits): ViewReader {.inl
 
 func parseStringTokenInto*(input: openArray[char]; limits: DecodeLimits;
     keyBuf: var array[KeyStackSize, char]; keyLen: var int; overflow: var bool;
-    overflowToken: var string; needOverflow: bool) {.raises: SerdeFailure.} =
+    overflowToken: var string; keepOverflow: var bool;
+    names: openArray[string]; canSkip: bool) {.raises: SerdeFailure.} =
   ## Decode one isolated escaped string token into a caller stack buffer when it fits.
   var d = tokenReader(input, limits)
-  let run = d.scanKeyInto(keyBuf, keyLen, overflow, overflowToken, needOverflow)
-  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
-  if run.plain:
-    let n = d.pos - 1 - run.first
-    if n >= 0 and n <= keyBuf.len:
-      copySlice(keyBuf, input, run.first, n)
-      keyLen = n
+  let c0 = d.peek()
+  if c0 != '"': d.unexpectedValue(c0, "expected \"")
+  inc d.pos
+  let first = d.pos
+  var nonAscii = false
+  if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
+  let stop = scanRun(d.input, first, nonAscii)
+  if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
+  let c = d.input[stop]
+  if c < ' ': reject(invalidSyntax, "unescaped control character")
+  var remaining = d.limits.maxStringBytes
+  let prefixLen = stop - first
+  remaining.countBytes(prefixLen)
+  if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
+  if c == '"':
+    d.pos = stop + 1
+    if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+    if prefixLen >= 0 and prefixLen <= keyBuf.len:
+      copySlice(keyBuf, input, first, prefixLen)
+      keyLen = prefixLen
     else:
       overflow = true
-      if needOverflow and n > 0: overflowToken.add input.toOpenArray(run.first, d.pos - 2)
+      keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
+      if keepOverflow and prefixLen > 0: overflowToken.add input.toOpenArray(first, stop - 1)
+    return
+  d.finishEscapedPrefix(first, stop, keyBuf, keyLen, overflow, overflowToken, keepOverflow,
+    names, canSkip, remaining)
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
 
 func parseStringToken*(input: openArray[char]; limits: DecodeLimits): string {.raises: SerdeFailure.} =
   ## Decode one isolated string token without checking document trailing data.
