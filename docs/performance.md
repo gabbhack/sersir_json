@@ -30,13 +30,13 @@ except SerdeFailure as failure:
 ```
 
 For inputs too large to keep as a sequence, [process one item at a
-time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/a4aad45076b98d400ce8cbfaeba60d3e2e2cb199/docs/ownership.md#reuse-a-writer-buffer)
+time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/ownership.md#reuse-a-writer-buffer)
 for ownership and behavior after a failed write.
 
 ## Keep a view of plain text
 
 Use `fromJsonView` when you need a few strings from a larger document.
-A plain `TextView` can share the input. Escapes need decoded storage.
+Compare the plain SKU with the escaped space in the product name.
 
 ```nim
 import sersir, sersir_json

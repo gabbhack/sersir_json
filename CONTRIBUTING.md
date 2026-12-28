@@ -1,6 +1,6 @@
 # Contributing to Sersir JSON
 
-Run [the common adapter suite](https://github.com/gabbhack/sersir/blob/a4aad45076b98d400ce8cbfaeba60d3e2e2cb199/CONTRIBUTING.md#test-one-adapter)
+Run [the common adapter suite](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/CONTRIBUTING.md#test-one-adapter)
 from this checkout. After committing a change to the package manifest,
 test a clean install with `tests/pnak.sh`.
 
