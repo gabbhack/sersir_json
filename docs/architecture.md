@@ -78,45 +78,29 @@ Output: `{"orderId":731,"dispatched":true}`
   failure raises `ioFailure`. Earlier callbacks may already have run
   and a failed write can leave partial output.
 
-## Decode limits
+## Limit a JSON stream
 
-Apply limits to the entire message, including unknown fields. Here
-`note` is too long even though the model only reads `orderId`.
+A stream reader has to distinguish a document that fits exactly from
+one with more data. Even a single space after `true` counts toward
+`maxInputBytes`.
 
 ```nim
-import sersir, sersir_json
-import std/syncio
+import std/[streams, syncio]
+import sersir, sersir_json/io
 
-type Order {.deserialize.} = object
-  orderId: int
-
-let input = """{"orderId":731,"note":"Leave at reception"}"""
-let limits = DecodeLimits(
-  maxDepth: 8, maxItems: 64, maxTotalItems: 256,
-  maxStringBytes: 16, maxInputBytes: 4096)
-
+let limits = DecodeLimits(maxInputBytes: 4)
 try:
-  discard fromJson(input, Order, limits = limits)
-  echo "Accepted"
+  discard readJson(newStringStream("true "), bool, limits = limits)
 except SerdeFailure as failure:
-  let e = diagnostic(failure)
-  echo e.kind, " at ", e.path
+  echo diagnostic(failure).kind
 ```
 
-Output: `outOfRange at /note`
+Output: `outOfRange`
 
-All readers accept `limits`. Bounds are inclusive. Exceeding one gives
-`outOfRange`, even when a closing quote is missing later. A negative
-limit gives `invalidValue`.
+The reader may probe one extra byte for EOF. Remove the space and
+the read succeeds. A limit can fail before the parser discovers
+a later syntax error.
 
-| Limit | What it counts |
-|---|---|
-| `maxDepth` | Open arrays and objects, up to 128. This is the only finite default. |
-| `maxItems` | Elements in one array or members of one object. |
-| `maxTotalItems` | All elements and members across the document. |
-| `maxStringBytes` | Decoded UTF-8 bytes per key or value, including [escaped text](../examples/diagnostics.nim). |
-| `maxInputBytes` | The entire input, including whitespace, raw escapes and long numbers. A stream may probe one extra byte for EOF. |
-
-JSON uses integer arrays for byte sequences, so item limits apply.
-`maxBinaryBytes` has no effect here. Limit the transport before buffering
-and budget separately for decoded values and any retained input.
+Use [item limits](https://github.com/gabbhack/sersir/blob/9abf147d161c459f8d4909c028f3af64e46a09c5/docs/limits.md#bound-a-decode)
+for byte arrays. JSON has no native binary payload. For strings, compare
+the raw input with the [length after decoding escapes](../examples/diagnostics.nim).

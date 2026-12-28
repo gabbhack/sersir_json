@@ -24,20 +24,14 @@ except SerdeFailure as failure:
   echo diagnostic(failure).message
 ```
 
-Each line is a complete JSON document.
-
 ```text
 {"orderId":731}
 {"orderId":732}
 ```
 
-Consume each result before writing the next one. Use a separate output
-string for the model and any borrowed input. If serialization raises
-`SerdeFailure`, the destination is empty and ready for reuse.
-
-The buffer can grow, and retaining old results can force a copy.
 For inputs too large to keep as a sequence, [process one item at a
-time](architecture.md#process-an-array).
+time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/9abf147d161c459f8d4909c028f3af64e46a09c5/docs/ownership.md#reuse-a-writer-buffer)
+for ownership and behavior after a failed write.
 
 ## Keep a view of plain text
 
@@ -62,7 +56,9 @@ except SerdeFailure as failure:
 
 Output: `L-42 Desk lamp`
 
-Check `product.sku.sharesInput` to see whether a view retains the source.
+Use `product.sku.chars` to borrow the text. Check `product.sku.sharesInput`
+to see whether the view retains the source. Pass `copyEscapes = false`
+to `fromJsonView` to reject escapes in `TextView` fields.
 `$product.sku` makes a standalone string. Keeping one small shared view
 may keep the entire input alive. For long-lived records, consider owned
 strings. See [strings.nim](../examples/strings.nim) for a comparison

@@ -1,21 +1,22 @@
 # JSON examples
 
-[Install Sersir JSON](../README.md#install) in a project and copy any
-one program into it. Each file runs independently.
+## Find an oversized label
+
+Download [diagnostics.nim](diagnostics.nim) into a [Sersir JSON project](../docs/guide.md).
+The second price tag exceeds a five-byte limit once the reader decodes the euro sign.
+
+<!-- example: diagnostics.nim -->
 
 ```sh
-nimony c -r reading.nim
-nimony n -r reading.nim
+nimony c -r diagnostics.nim
 ```
 
-Use `c` for the C backend or `n` for native code. Replace `reading.nim`
-with the file you want to run.
+Output: `outOfRange at /1/label`
 
-| Program | Task |
-|---|---|
-| [reading.nim](reading.nim) | Accept an order's old `id` key and emit `orderId`. |
-| [strings.nim](strings.nim) | Borrow a product code and decode escapes in the product name. |
+## Orders, product names and labels
+
+| File | What to try |
+| --- | --- |
+| [reading.nim](reading.nim) | Check that an order survives a round trip after renaming a key. |
+| [strings.nim](strings.nim) | Compare a borrowed product code with retained and decoded text. |
 | [streams.nim](streams.nim) | Produce and receive a batch of shipping labels one at a time. |
-| [diagnostics.nim](diagnostics.nim) | Locate a label that exceeds its decoded string limit at `/1/label`. |
-
-[JSON guide](../docs/guide.md) · [Recipes](../docs/recipes.md) · [Streams and limits](../docs/architecture.md)
