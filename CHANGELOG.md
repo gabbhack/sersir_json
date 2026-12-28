@@ -1,5 +1,8 @@
 # 1.0.0-rc.1 · Protocol 4
 
+- Add [the JSON guide](docs/guide.md), [llms.txt](llms.txt) and
+  [runnable examples](examples/README.md) for aliases, text lifetimes,
+  blocking streams and diagnostics.
 - Report a string budget overrun before a later malformed terminator in
   both buffer and stream readers. Reject incomplete writes and use ordinary
   key decoding for hints outside the permitted ASCII alphabet.

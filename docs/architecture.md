@@ -84,7 +84,7 @@ or multi-document protocol.
   reads at most one byte past this limit to check for EOF. Earlier callback
   effects survive failure. Use this limit to bound long numeric tokens too.
 - These limits bound wire input. Heap use also depends on models, codecs,
-  retained input and consumer state. See the [example](../README.md#bound-untrusted-input)
+  retained input and consumer state. See the [diagnostic example](../examples/diagnostics.nim)
   and [boundary tests](../tests/tlimits.nim).
 
 ## Reproduce the key comparison
