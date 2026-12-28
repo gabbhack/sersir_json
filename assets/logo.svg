@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Sersir JSON</title>
+  <path fill="#ff9139" d="M48 3q2 0 4 1l31 18q3 2 3 6v14l5 3q5 3 0 6l-3 2-23-13q-4-2-4-6v-7l-13-7zM48 93q-2 0-4-1L13 74q-3-2-3-6V54l-5-3q-5-3 0-6l3-2 23 13q4 2 4 6v7l13 7z"/>
+  <path fill="#c14c19" d="M48 3q-2 0-4 1L13 22q-3 2-3 6v14l-5 3q-5 3 0 6l3 2 23-13q4-2 4-6v-7l13-7zM48 93q2 0 4-1l31-18q3-2 3-6V54l5-3q5-3 0-6l-3-2-23 13q-4 2-4 6v7l-13 7z"/>
+</svg>

@@ -4,4 +4,4 @@ description = "In-memory and streaming JSON for Sersir on Nimony"
 license = "MIT"
 srcDir = "src"
 
-requires "https://github.com/gabbhack/sersir#580197eadac5193667cdea50666e4581585ec85a"
+requires "https://github.com/gabbhack/sersir#9db136f8667a9573eff1ce4b85eb033202b3fcc4"

@@ -1,0 +1,33 @@
+# Sersir JSON
+
+> UTF-8 JSON for Nimony 0.6.5 (e5cbbd77) with Sersir Protocol 4. In-memory documents and blocking streams.
+
+Install `sersir_json` with Pnak. Import `sersir, sersir_json`. Use `{.serde.}` on the model. Start with `fromJson(input, T)` and `toJson(value)`. Validate a standalone example with `nimony c -r file.nim` and `nimony n -r file.nim`.
+
+- A complete read consumes one document. Unknown keys are checked and skipped unless the model rejects them. Duplicate known keys fail even through aliases. Byte sequences use arrays of integers.
+- Use `string` for owned text. A `TextView` can retain the input. Experimental `TextSpan` requires plain unescaped text in a borrowed document. Resolve spans through their original document.
+- Import `sersir_json/io` for blocking streams. A single message read runs through EOF. Array writers require an exact count. Consumers may have run before an error.
+- Pass finite `DecodeLimits` to readers. String limits count decoded UTF-8 bytes. Catch `SerdeFailure` at the boundary and inspect `diagnostic(failure)`.
+
+## Guides
+
+- [Installation](https://gabbhack.github.io/sersir/guide/start.md)
+- [JSON guide](https://gabbhack.github.io/sersir/json/index.md)
+- [Nested models](https://gabbhack.github.io/sersir/json/models.md)
+- [Buffer reuse, limits and flat records](https://gabbhack.github.io/sersir/json/recipes.md)
+- [Write a codec](https://gabbhack.github.io/sersir/guide/codecs.md)
+- [API](https://gabbhack.github.io/sersir/api/sersir_json.html)
+- [Stream API](https://gabbhack.github.io/sersir/api/sersir_json/io.html)
+
+## Tested programs
+
+- [Accept a legacy field name](https://gabbhack.github.io/sersir/json/examples/reading.nim)
+- [Read escaped and borrowed text](https://gabbhack.github.io/sersir/json/examples/strings.nim)
+- [Stream an array](https://gabbhack.github.io/sersir/json/examples/streams.nim)
+- [Report an error path](https://gabbhack.github.io/sersir/json/examples/diagnostics.nim)
+
+## Optional
+
+- [Scanner and transport](https://gabbhack.github.io/sersir/json/architecture.md)
+- [Measurements](https://gabbhack.github.io/sersir/json/performance.md)
+- [Core and other adapters](https://gabbhack.github.io/sersir/llms.txt)
