@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir
-          ref: ff84e8d2c2c3bf9fb4f22c5844c8353c46dc44b1
+          ref: 66d8889b1f894bfc6b1b4cf3a4d27782850db401
           path: sersir
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony

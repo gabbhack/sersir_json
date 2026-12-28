@@ -1,19 +1,18 @@
-import std/[assertions, syncio]
 import sersir, sersir_json
+import std/[assertions, syncio]
 
-type Reading {.serde.} = object
-  channel {.aliases("sensor").}: uint16
-  delta: int16
-  label: string
+type Order {.serde.} = object
+  orderId {.aliases("id").}: int
+  status: string
 
-# Accept an older producer's field name. Always write the current spelling.
-let input = """{"sensor":7,"label":"OK","delta":-2}"""
+let input = """{"id":731,"status":"paid"}"""
 try:
-  let row = fromJson(input, Reading)
-  let wire = toJson(row)
-  assert wire == """{"channel":7,"delta":-2,"label":"OK"}"""
-  let copy = fromJson(wire, Reading)
-  assert copy.channel == 7 and copy.delta == -2 and copy.label == "OK"
-  echo wire
+  let order = fromJson(input, Order)
+  let current = toJson(order)
+  assert current == """{"orderId":731,"status":"paid"}"""
+  let copy = fromJson(current, Order)
+  assert copy.orderId == order.orderId and copy.status == order.status
+  echo current
 except SerdeFailure as failure:
-  panic diagnostic(failure).message
+  let e = diagnostic(failure)
+  echo e.kind, " at ", e.path, " ", e.message

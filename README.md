@@ -14,49 +14,53 @@
 
 ## Install
 
-[Pnak](https://nimony.org/tools.html#pnak) installs the matching [Sersir core](https://github.com/gabbhack/sersir) with the adapter.
-Use [Nimony 0.6.5](https://github.com/nim-lang/nimony/commit/e5cbbd7794d574cfa4be22057ba1f9c851d80b74) on Linux x86-64. In a new directory, run
+Use [Nimony 0.6.5](https://github.com/nim-lang/nimony/commit/e5cbbd7794d574cfa4be22057ba1f9c851d80b74)
+on Linux x86-64. In an empty directory, install the 1.0 release candidate
+with [Pnak](https://nimony.org/tools.html#pnak).
+
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
+pnak fetch
+```
+
+After 1.0 reaches `main`, use this alternative in a fresh directory.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
 pnak fetch
 ```
 
-To try the 1.0 candidate before it reaches `main`, append `#release/1.0-work`
-to the URL inside the quotes. If the project has a `pnak.nif` lockfile,
-refresh it with `pnak pin` before `pnak fetch`.
+Both install the matching [Sersir core](https://github.com/gabbhack/sersir).
+When changing a dependency in an existing project with a `pnak.nif` lockfile,
+run `pnak pin` before `pnak fetch`.
 
 ## Try JSON
 
-Accept an old field name with `aliases`. The writer emits the current one.
-Save this as `example.nim` and run `nimony c -r example.nim`.
+Read an order from an older checkout service and send it with the current
+field name. Save this as `example.nim` and run `nimony c -r example.nim`.
 
 ```nim
-import std/syncio
 import sersir, sersir_json
+import std/syncio
 
-type Reading {.serde.} = object
-  channel {.aliases("sensor").}: uint16
-  delta: int16
-  label: string
+type Order {.serde.} = object
+  orderId {.aliases("id").}: int
+  status: string
 
-let input = """{"sensor":7,"delta":-2,"label":"OK"}"""
+let input = """{"id":731,"status":"paid"}"""
 try:
-  let row = fromJson(input, Reading)
-  echo toJson(row)
+  echo toJson(fromJson(input, Order))
 except SerdeFailure as failure:
   let e = diagnostic(failure)
-  echo e.path, ": ", e.message
+  echo e.path, " ", e.message
 ```
 
-Output: `{"channel":7,"delta":-2,"label":"OK"}`
-
-This record accepts keys in any order. For a stream, add `import sersir_json/io`.
+Output: `{"orderId":731,"status":"paid"}`
 
 ## Go further
 
-- [Streaming](examples/streams.nim) · [Strings and views](examples/strings.nim) · [Limits and errors](examples/diagnostics.nim)
-- [Nested models](docs/models.md) · [Recipes](docs/recipes.md) · [Scanner and transport](docs/architecture.md) · [Benchmarks](docs/performance.md)
-- [Write a codec](https://github.com/gabbhack/sersir/blob/ff84e8d2c2c3bf9fb4f22c5844c8353c46dc44b1/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
+- [Read nested records](docs/models.md) · [Handle missing fields](docs/recipes.md) · [Choose a string lifetime](docs/guide.md#choose-a-string-lifetime)
+- [Process a stream](docs/architecture.md) · [Set decode limits](docs/architecture.md#decode-limits) · [Reuse output buffers](docs/performance.md)
+- [Write a codec](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Protocol 4](sersir_json.nimble) · [MIT](LICENSE)

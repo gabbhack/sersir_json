@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-35 -14 650 650" role="img" aria-labelledby="name description">
   <title id="name">Sersir JSON</title>
-  <desc id="description">An S folded from paper tape. The perforations encode the 37 bytes of Reading in JSON.</desc>
+  <desc id="description">A strip of punched paper tape folded into the letter S.</desc>
   <rect x="-35" y="-14" width="650" height="650" fill="#234f9b"/>
   <g fill="#fff6dc" stroke="#211b15">
     <path id="tail" stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M385.1 595.5C378.3 598.8 370.5 600 362.2 599.2C353.8 598.4 345.4 595.8 336 590.7L90 457.9L234 387.9L480 520.7C489.4 525.8 497.8 528.4 506.2 529.2C514.5 530 522.3 528.8 529.1 525.5Z

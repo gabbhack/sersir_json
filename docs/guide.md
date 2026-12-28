@@ -1,80 +1,105 @@
 # JSON guide
 
-Import `sersir` for model annotations and `sersir_json` for complete
-documents. [Run the examples](../examples/README.md) from this repository.
+<!-- cover -->
+
+Read an old order and return it with the new field name.
+
+```nim
+import sersir, sersir_json
+import std/syncio
+
+type Order {.serde.} = object
+  orderId {.aliases("id").}: int
+  status: string
+
+let input = """{"id":731,"status":"paid"}"""
+try:
+  echo toJson(fromJson(input, Order))
+except SerdeFailure as failure:
+  let e = diagnostic(failure)
+  echo e.path, " ", e.message
+```
+
+Output: `{"orderId":731,"status":"paid"}`
+
+<!-- cover -->
 
 ## Read and write a record
 
-[reading.nim](../examples/reading.nim) accepts `{"sensor":7,"label":"OK","delta":-2}`.
-The field `channel {.aliases("sensor").}` accepts either spelling. The writer
-uses `channel`. Sending both names for the same field causes `duplicateField`.
+Save the example above as `example.nim`. With [Nimony and Pnak](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/compiler.md)
+installed, run these commands in a new directory for the 1.0 release candidate.
 
-- `fromJson(input, T)` reads one complete value. It rejects comments,
-  trailing commas and extra data. Unknown fields are validated and skipped
-  by default. Use `denyUnknownFields` to reject them.
-- `toJson(value)` returns compact UTF-8. Output order for tables can vary.
-- `toJsonInto(output, value)` replaces a separate string buffer. Read or
-  send the result before the next write. A `SerdeFailure` leaves the buffer
-  empty and reusable. Keep it separate from the model and input.
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
+pnak fetch
+nimony c -r example.nim
+```
 
-The adapter rejects invalid Unicode, integer overflow and non-finite floats.
-Tuples and byte sequences use JSON arrays. Import `sersir/maps` for
-`Table[string, T]`. Enums use their declared strings or exact names.
-`none` writes `null`. Writing `some(none)` fails because a single `null`
-would lose the outer option.
+Once 1.0 reaches `main`, omit `#release/1.0-work`. See [installation](../README.md#install)
+for an existing project.
 
-When writing a custom codec, emit one complete value per call. Leaving a
-value empty, writing a second value, omitting the child of `writePresence(true)`
-or leaving a container open raises `invalidValue`.
+A checkout service renamed `id` to `orderId`. The `aliases` annotation
+accepts either key. Writing the model always uses `orderId`.
 
-Native sums use a single external tag by default. An ordinary `case kind: K`
-can read its selector after the payload. Internal and adjacent tags must
-come first. See [nested models](models.md) for a complete example.
+Change `id` to `orderId` and the output stays the same. Send both keys
+and the second gives `duplicateField`. The [order example](../examples/reading.nim)
+also checks the result by reading it back.
+
+| Task | Call |
+|---|---|
+| Read one complete document | `fromJson(input, Order)` |
+| Return compact UTF-8 JSON | `toJson(order)` |
+| Replace a separate output buffer | [`toJsonInto(output, order)`](performance.md) |
+| Read an array of records | `fromJson(input, seq[Order])` |
+| Read a record with nested objects | [Declare a type for each object](models.md) |
+
+Unknown fields are validated and skipped by default. Choose
+`denyUnknownFields` to reject them. Comments, trailing commas, extra
+input, invalid Unicode, integer overflow and non-finite floats fail.
 
 ## Choose a string lifetime
 
-| Need | Use | Lifetime |
-| --- | --- | --- |
-| Keep a string independently | `fromJson` with `string` | Owns the decoded bytes. |
-| Retain a range of a string input | `fromJsonView` with `TextView` | A plain view can keep the whole input alive. An escaped view owns decoded bytes. |
-| Read plain fields while the input is available | `fromJsonBorrowed` with `TextSpan` | Resolve the span with `doc[doc.value.device]`. Escapes in a span field fail. |
-| Inspect one plain JSON string | `borrowJsonString(input)` | Returns a read-only slice tied to the input. |
+| Need | Use |
+|---|---|
+| Keep a string independently | `fromJson` with `string` |
+| Share plain text and decode escapes | `fromJsonView` with `TextView` |
+| Read a field while the input is available | `fromJsonBorrowed` with `TextSpan` |
+| Inspect one plain JSON string | `borrowJsonString(input)` returns a read-only slice |
 
-[strings.nim](../examples/strings.nim) borrows a plain device ID and decodes
-an escaped label. Use `copyEscapes = false` with `fromJsonView` to reject
-escapes in a view. `view.chars` borrows the view's bytes. `$view` produces
-a standalone string.
+A `TextView` can retain the complete input. `view.chars` borrows its text.
+Use `$view` for a standalone string. Escaped text gets separate storage
+unless `copyEscapes = false` rejects it.
 
 Borrowed documents are experimental. Keep the document by value and the
-input stable. Never mix spans from different documents or retain raw slices
-inside a `seq` or `ref`. Pass the whole document to `toJson` or `toJsonInto`
-so the writer can resolve its spans.
+input alive and unchanged. Resolve a span through its original document,
+as in `doc[doc.value.sku]`. Escapes in a span field fail. Pass the whole
+document to the writer. Avoid storing raw slices in a `seq` or `ref`.
+See [strings.nim](../examples/strings.nim) for both representations.
 
 ## Process a stream
 
-Import `sersir_json/io` for blocking streams. `readJson(stream, T)` reads
-through EOF. `writeJson(stream, value)` returns the byte count. The caller
-handles framing, flushing and closing.
-
-For large arrays, [streams.nim](../examples/streams.nim) shows how to use
-`writeJsonArray` with a producer and an exact count. `readJsonArray` calls
-a consumer for each item and returns the item count. The reader reuses
-its input buffer, so stream results cannot borrow spans. On failure,
-earlier callbacks may already have run and the output may contain a prefix.
+Import `sersir_json/io` for blocking streams. Use `readJson` and
+`writeJson` for a complete document, or [process an array one item at a
+time](architecture.md) with `readJsonArray` and `writeJsonArray`.
 
 ## Decode limits and diagnostics
 
-Pass `limits` to any reader. Only depth is bounded by default, at 128 open
-containers. Set `maxInputBytes` for the entire message, `maxItems` per
-container and `maxTotalItems` across containers. `maxStringBytes` counts
-decoded UTF-8 bytes per key or value, including skipped text. JSON byte
-arrays spend the item budgets. `maxBinaryBytes` has no effect here.
+Catch `SerdeFailure` around a message. Use `diagnostic(failure).kind` for
+control flow, `path` to locate the value and `message` to explain the
+failure. Set [decode limits](architecture.md#decode-limits) on all inputs
+you receive from other systems.
 
-[diagnostics.nim](../examples/diagnostics.nim) sets a five-byte limit.
-`"EUR\u20ac"` decodes to six bytes and fails at `/1/label`. Catch
-`SerdeFailure` and call `diagnostic(failure)` for the kind, message and
-JSON Pointer path. Limits are inclusive. Exceeding one gives `outOfRange`
-even if a later closing quote is missing. A negative limit gives `invalidValue`.
+## JSON representations
 
-See [limit accounting](architecture.md#decode-limits), [scanner measurements](performance.md)
-and [writing a custom codec](https://github.com/gabbhack/sersir/blob/ff84e8d2c2c3bf9fb4f22c5844c8353c46dc44b1/docs/codecs.md).
+| Model | JSON |
+|---|---|
+| Tuple or `seq[byte]` | Array, with integers for bytes |
+| `Table[string, T]` | Object with unspecified output order. Import `sersir/maps`. |
+| Enum | Declared string or exact member name |
+| `Opt[T]` | Value or `null`. Writing `some(none)` fails because it would lose the outer option. |
+| Native sum | One [constructor key and its payload](models.md) by default |
+
+A [custom codec](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/codecs.md)
+must emit exactly one complete value per call. An empty value, a second
+value, a missing child after `writePresence(true)` or an open container
+gives `invalidValue`.
