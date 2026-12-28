@@ -76,8 +76,10 @@ or multi-document protocol.
   counts. Each array element or object member costs one item. JSON bytes
   use integer arrays, so item limits apply and `maxBinaryBytes` has no effect.
 - `maxStringBytes` counts decoded UTF-8 bytes per string, including keys
-  and skipped text. A stream may buffer up to six source bytes per decoded
-  byte plus quotes before checking the exact length.
+  and skipped text. Between refills the reader allows six source bytes per
+  decoded byte, the opening quote and up to eleven bytes of an unfinished
+  surrogate pair. At the next delimiter or end of input the shared decoder
+  reports a budget overrun before a later malformed terminator.
 - `maxInputBytes` includes whitespace, delimiters and raw escapes. A stream
   reads at most one byte past this limit to check for EOF. Earlier callback
   effects survive failure. Use this limit to bound long numeric tokens too.

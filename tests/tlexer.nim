@@ -43,24 +43,21 @@ proc expectErr(e: SerdeError; kind: ErrorKind; path: string) =
   assert e.path == path, "expected path '" & path & "', got '" & e.path & "' (" & $e.kind & ": " & e.message & ")"
   assert e.message.len > 0
 
-template checkFailAllSplits(wire, T, expectedKind, expectedPath: untyped;
-    budget: DecodeLimits = DefaultDecodeLimits) {.untyped.} =
-  block:
-    let text = wire
-    let lim = budget
-    expectErr(rejected(fromJson(text, T, lim)), expectedKind, expectedPath)
-    expectErr(rejected(fromJsonView(text, T, true, lim)), expectedKind, expectedPath)
-    expectErr(rejected(fromJsonBorrowed(text, T, lim)), expectedKind, expectedPath)
-    expectErr(rejected(readJson(newStringStream(text), T, lim)), expectedKind, expectedPath)
-    for step in [1, 2, 3]:
-      expectErr(rejected(readJson(makeStream(text, step = step), T, lim)), expectedKind, expectedPath)
-    for cut in 1 ..< text.len:
-      expectErr(rejected(readJson(makeStream(text, cut = cut), T, lim)), expectedKind, expectedPath)
-    if lim.maxInputBytes == high(int):
-      # Cross the 4096-byte internal stream buffer boundary at every offset inside the wire text.
-      for offset in 1 ..< text.len:
-        let padded = repeat(" ", 4096 - offset) & text
-        expectErr(rejected(readJson(newStringStream(padded), T, lim)), expectedKind, expectedPath)
+proc checkFailAllSplits[T](text: string; t: typedesc[T]; expectedKind: ErrorKind; expectedPath: string;
+    lim: DecodeLimits = DefaultDecodeLimits) {.untyped.} =
+  expectErr(rejected(fromJson(text, T, lim)), expectedKind, expectedPath)
+  expectErr(rejected(fromJsonView(text, T, true, lim)), expectedKind, expectedPath)
+  expectErr(rejected(fromJsonBorrowed(text, T, lim)), expectedKind, expectedPath)
+  expectErr(rejected(readJson(newStringStream(text), T, lim)), expectedKind, expectedPath)
+  for step in [1, 2, 3]:
+    expectErr(rejected(readJson(makeStream(text, step = step), T, lim)), expectedKind, expectedPath)
+  for cut in 1 ..< text.len:
+    expectErr(rejected(readJson(makeStream(text, cut = cut), T, lim)), expectedKind, expectedPath)
+  if lim.maxInputBytes == high(int):
+    # Cross the 4096-byte internal stream buffer boundary at every offset inside the wire text.
+    for offset in 1 ..< text.len:
+      let padded = repeat(" ", 4096 - offset) & text
+      expectErr(rejected(readJson(newStringStream(padded), T, lim)), expectedKind, expectedPath)
 
 template checkOkAllSplits(wire, T, verify: untyped; budget: DecodeLimits = DefaultDecodeLimits) {.untyped.} =
   block:
@@ -384,6 +381,19 @@ checkFailAllSplits("""{"id":"unterminated""", Rec, wrongType, "/id")
 checkFailAllSplits("""{"id":"abcdef"}""", Rec, wrongType, "/id", DecodeLimits(maxStringBytes: 2))
 
 # Budgets/limits preserved identically across buffer and stream splits, including skipped values.
+let limit = DecodeLimits(maxStringBytes: 5)
+for prefix in ["\"abcdef", "\"ab\\ncde", "\"\\u0061bcdef"]:
+  for tail in ["", "\"", "\raz\"", "\0"]:
+    let token = prefix & tail
+    checkFailAllSplits(token, string, outOfRange, "", limit)
+    checkFailAllSplits("{" & token, Rec, outOfRange, "", limit)
+    checkFailAllSplits("{\"extra\":" & token, Rec, outOfRange, "/extra", limit)
+for token in ["\"abcde", "\"abcde\r", "\"a\\nbcd\r", "\"\\u0061bcd\\"]:
+  checkFailAllSplits(token, string, invalidSyntax, "", limit)
+for suffix in ["\\", "\\u", "\\u00", "\\ud83c\\udf0", "\\q" & repeat("a", 16)]:
+  checkFailAllSplits("\"\\u0061" & suffix, string, invalidSyntax, "", DecodeLimits(maxStringBytes: 1))
+checkFailAllSplits("\"\\u0061\\ud83c\\udf0d\"", string, outOfRange, "", DecodeLimits(maxStringBytes: 1))
+
 checkFailAllSplits("""{"id":1,"extra":[1,2]}""", Rec, outOfRange, "/extra", DecodeLimits(maxTotalItems: 3))
 checkFailAllSplits("""{"id":1,"ignored":[1,2]}""", WithSkipped, outOfRange, "/ignored",
   DecodeLimits(maxTotalItems: 3))

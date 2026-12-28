@@ -108,36 +108,36 @@ proc stringToken(d: var Reader): Token {.raises: SerdeFailure.} =
   inc d.pos
   var escaped = false
   var nonAscii = false
+  var closed = false
   while true:
     block:
       let buf = d.buf.toOpenArray(0, d.used - 1)
       var done = false
       var i = d.pos
       while i >= 0 and i < buf.len:
-        if escaped:
-          if buf[i] == '\0': reject(invalidSyntax, "raw NUL in JSON")
-          escaped = false
-          inc i
-        else:
+        if not escaped:
           var high = false
           i = scanRun(buf, i, high)
           nonAscii = nonAscii or high
           if i < 0 or i >= buf.len: break
-          let c = buf[i]
-          inc i
-          if c == '"':
-            done = true
-            break
-          if c < ' ': reject(invalidSyntax, "unescaped control character")
+        let c = buf[i]
+        inc i
+        if c < ' ' or (not escaped and c == '"'):
+          done = true
+          closed = c == '"'
+          break
+        if escaped: escaped = false
+        else:
           result.plain = false
           escaped = true
-      # At most six source bytes per decoded byte. Enforce the bound before
-      # growing scratch, and leave the exact escape count to parseStringToken.
       let prefix = if result.spilled: d.scratch.len else: 0
       let len = prefix + (i - first) - 1 - ord(done)
-      if (result.plain and len > d.limits.maxStringBytes) or
-          (len > 0 and (len - 1) div 6 >= d.limits.maxStringBytes):
+      if result.plain and len > d.limits.maxStringBytes:
         reject(outOfRange, "string byte limit exceeded")
+      # At most six bytes per decoded byte, plus an unfinished surrogate
+      # pair (up to 11 bytes). Beyond that, the prefix proves an error.
+      if not done and len >= 12 and (len - 12) div 6 >= d.limits.maxStringBytes:
+        done = true
       d.pos = i
       if done and not result.spilled: break
       if not result.spilled:
@@ -146,8 +146,12 @@ proc stringToken(d: var Reader): Token {.raises: SerdeFailure.} =
       if i > first: d.scratch.add buf.toOpenArray(first, i - 1)
       if done: break
     d.refill()
-    if d.eof: reject(invalidSyntax, "unterminated string")
+    if d.eof: break
     first = 0
+  if not closed:
+    # Reuse the view reader's error order for malformed and truncated escapes.
+    validateScalarToken(d.bytes(result), d.limits)
+    reject(invalidSyntax, "unterminated string")
   if result.plain and nonAscii: checkUtf8(d.bytes(result))
 
 proc skipBareScalar(d: var Reader) {.raises: SerdeFailure.} =
@@ -373,6 +377,7 @@ proc addFloat*[F: SomeFloat](b: var Output; n: F) {.raises: SerdeFailure.} =
   b.add(digits)
 
 proc finishWrite*(s: var JsonWriter[Output]): int {.raises: SerdeFailure.} =
+  s.finishValue()
   s.buf.drain()
   result = s.buf.sent
 

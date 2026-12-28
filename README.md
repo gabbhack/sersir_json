@@ -1,6 +1,6 @@
 # sersir_json
 
-**[1.0.0-rc](sersir_json.nimble)** · [MIT](LICENSE)
+**[1.0.0-rc.1](sersir_json.nimble)** · [MIT](LICENSE)
 
 JSON adapter for Sersir on **Nimony 0.6.5** (Protocol 4). No DOM. `import sersir_json`
 loads the in-memory API. Import `sersir` for models and `sersir_json/io` for streams.
@@ -114,7 +114,7 @@ See [accounting and stream behavior](docs/architecture.md#decode-limits).
 
 ## Project a record
 
-The [core generator](https://github.com/gabbhack/sersir/blob/dd738363aaa6df3ae4c22a653b10f8dcbd2a0b6d/docs/annotations.md#transparent-wrappers-and-flat-records)
+The [core generator](https://github.com/gabbhack/sersir/blob/580197eadac5193667cdea50666e4581585ec85a/docs/annotations.md#transparent-wrappers-and-flat-records)
 exposes `id` directly. Neither `header` nor `value` adds a key, path
 segment or level of nesting. Borrowed fields still point into the input.
 
@@ -123,7 +123,7 @@ import sersir, sersir_json, std/assertions
 type
   Id {.serde(transparent).} = object
     value: int
-  Header {.flattenable.} = object
+  Header {.serde(flattenable).} = object
     id: Id
   Row {.serde.} = object
     header {.flatten.}: Header
@@ -175,10 +175,16 @@ except SerdeFailure as e: panic diagnostic(e).message
 
 One value, no comments, trailing commas or extra input. Reject invalid Unicode,
 non-finite floats and integer overflow. Bytes are arrays of integers, tuples
-are arrays, ordinal enum values are strings. `Table[string,T]` needs
+are arrays, and enums (including those with gaps) use their declared string
+values or exact member names. `Table[string,T]` needs
 `import sersir/maps`. `none` is `null`; `some(none)` cannot be distinguished
 and is rejected on write. Native sums use an external tag by default. See
 [nested models](docs/models.md).
+
+String limits count decoded UTF-8 bytes. Exceeding the limit takes precedence
+over a later missing quote or unescaped control character. A custom writer
+must produce one value. A missing or extra value, an unfinished
+`writePresence(true)` or an unclosed container raises `invalidValue`.
 
 `diagnostic(failure).path` is an RFC 6901 pointer, e.g. `/0/scores/1`. Error kind may differ
 between malformed and mistyped values. This is not a canonical encoder.

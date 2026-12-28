@@ -22,7 +22,7 @@ try:
 except SerdeFailure as failure: panic diagnostic(failure).message
 
 when declared(JsonWriter) or declared(matchField) or declared(serde) or declared(beginSeq) or
-    declared(readJson) or declared(writePlainText) or declared(Opt) or declared(ssWriteFlag):
+    declared(readJson) or declared(writePlainText) or declared(finishValue) or declared(Opt) or declared(ssWriteFlag):
   {.error: "unexpected export from sersir_json".}
 
 when declared(closed) or declared(Result) or declared(Ok) or declared(Err):

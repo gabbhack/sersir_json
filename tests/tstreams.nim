@@ -42,6 +42,38 @@ proc tinyRead(s: Stream; buffer: var string; part: Slice[int]): int {.nimcall, r
   inc src.pos
   result = 1
 proc oneByte(text: sink string): Stream = Tiny(bytes: text, readDataStrImpl: tinyRead)
+
+type
+  BadWrite = enum noValue, dangling, second, openArrayValue, openObject, missingChild
+  Incomplete = object
+    kind: BadWrite
+
+proc serialize[S: Serializer](s: var S; x: Incomplete) {.raises: SerdeFailure.} =
+  case x.kind
+  of noValue: discard
+  of dangling: s.writePresence(true)
+  of second:
+    s.writeBool(true)
+    s.writeBool(false)
+  of openArrayValue: s.beginSeq(0)
+  of openObject: s.beginRecord(0)
+  of missingChild:
+    s.beginSeq(1)
+    s.writeElement(ElementPosition(0))
+    s.endSeq()
+
+for kind in [noValue, dangling, second, openArrayValue, openObject, missingChild]:
+  let item = Incomplete(kind: kind)
+  assert rejected(toJson(item)).kind == invalidValue
+  let dest = newStringStream()
+  assert rejected(writeJson(dest, item)).kind == invalidValue and dest.data.len == 0
+  var reused = "old contents"
+  try:
+    toJsonInto(reused, item)
+    panic "expected incomplete JSON write to fail"
+  except SerdeFailure as failure:
+    assert diagnostic(failure).kind == invalidValue and reused.len == 0
+
 let split = """{"notes":null,"weight":1.25e1,"extra":[{"k":1e99999}],"id":12,"name":"λ\ud83c\udf0d"}"""
 let one = must(readJson(oneByte(split), Entry))
 assert one.name == "λ🌍" and one.weight == 12.5'f32 and one.id == 12
