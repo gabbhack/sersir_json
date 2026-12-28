@@ -92,7 +92,7 @@ assert rejected(fromJson(wrong, Tiny)).path == "/bad~1~0"
 
 let valid = """{"id":7,"ok":true}"""
 let indented = "{\"id\":7,\r\n \t\"ok\": true}"
-when declared(expectedKey):
+when declared(expectedKey) and not defined(sersirNoKeyHint):
   # A miss, even at the edge of a refill, must not advance the cursor.
   let names = ["id", "ok"]
   let key = ",\r\n \t\"ok\":"
@@ -102,6 +102,11 @@ when declared(expectedKey):
   assert must(expectedKey(key, pos, 2, names, spellingHint(0))) == false and pos == 1
   assert rejected(expectedKey(key, pos, 1, names, spellingHint(1))).kind == outOfRange and pos == 1
   assert must(expectedKey(key, pos, 2, names, spellingHint(1))) and pos == key.len
+  for unsafe in ["", "a/b", "é", "a\"b", "\\n"]:
+    var cursor = 0
+    let text = "\"" & unsafe & "\":"
+    assert not must(expectedKey(text, cursor, 10, [unsafe], spellingHint(0)))
+    assert cursor == 0
 for gap in ["\v", "\f", "\x00", "\x1f"]:
   let bad = indented.replace("\t", gap)
   assert rejected(fromJson(bad, Tiny)).kind in {wrongType, invalidSyntax}

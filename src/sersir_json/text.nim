@@ -23,7 +23,7 @@ when not defined(sersirJsonOwnedKeys):
 
   func expectedKey*(text: openArray[char]; pos: var int; limit: int;
       names: openArray[string]; hint: SpellingHint): bool {.inline, raises: SerdeFailure.} =
-    # Only ASCII identifiers have hints. Match the entire quoted name and
+    # Only plain ASCII keys have hints. Match the entire quoted name and
     # colon in this slice. No speculative advance or lookahead refill.
     when defined(sersirNoKeyHint):
       return false
@@ -36,8 +36,8 @@ when not defined(sersirJsonOwnedKeys):
       if start >= text.len or text[start] != '"': return false
       let stop = start + n + 1
       if stop < 0 or stop + 1 >= text.len: return false
-      if text[stop] == '"' and text[stop + 1] == ':' and
-          text.toOpenArray(start + 1, start + n) == names[i].toOpenArray():
+      if text[stop] == '"' and text[stop + 1] == ':' and n > 0 and
+          text.toOpenArray(start + 1, start + n) == names[i].toOpenArray() and canHint(names[i]):
         if n > limit: reject(outOfRange, "string byte limit exceeded")
         pos = start + n + 3
         return true

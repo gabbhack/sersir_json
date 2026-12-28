@@ -1,4 +1,8 @@
-# 1.0.0 · Protocol 4
+# 1.0.0-rc.1 · Protocol 4
+
+- Report a string budget overrun before a later malformed terminator in
+  both buffer and stream readers. Reject incomplete writes and use ordinary
+  key decoding for hints outside the permitted ASCII alphabet.
 
 - Require Sersir Protocol 4 (`NamedLayout`, `NamedField`, single `nextMatchedField`).
   Upgrade the core and adapter together.
@@ -13,7 +17,7 @@
 - Update standalone Pnak verification (`tests/pnak.sh`, `tests/installed.nim`) with
   explicit `expected`/`actual` core SHA checks.
 
-# Unreleased
+# Historical pre-1.0 · Protocol 3 (superseded)
 
 - Require Sersir Protocol 3. Upgrade the core and adapter together. Live
   cursors and writers are move-only. The wire representation is unchanged.
@@ -28,7 +32,7 @@
   Stream readers borrow contiguous tokens and stream writers drain fixed-size
   blocks. Add release benchmarks and boundary tests for both backends.
 
-# 1.0.0-rc
+# Historical 1.0.0-rc · Protocol 2 (superseded)
 
 - Add an MIT license and a Pnak manifest that pulls in Sersir.
 

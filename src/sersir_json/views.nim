@@ -130,6 +130,17 @@ func countBytes(remaining: var int; n: int) {.inline, raises: SerdeFailure.} =
   if n > remaining: reject(outOfRange, "string byte limit exceeded")
   remaining -= n
 
+func scanPrefix(input: openArray[char]; first: int; remaining: var int): int
+    {.inline, raises: SerdeFailure, ensures: result >= 0 and result < input.len.} =
+  var nonAscii = false
+  if first < 0 or first > input.len: reject(invalidSyntax, "invalid string start")
+  result = scanRun(input, first, nonAscii)
+  # Count the bytes already consumed before diagnosing a later bad terminator.
+  remaining.countBytes(result - first)
+  if result < 0 or result >= input.len: reject(invalidSyntax, "unterminated string")
+  if input[result] < ' ': reject(invalidSyntax, "unescaped control character")
+  if nonAscii: checkUtf8(input.toOpenArray(first, result - 1))
+
 func unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
   var code = d.hex4()
   if code in 0xd800 .. 0xdbff:
@@ -185,7 +196,9 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       if c == '\0': reject(invalidSyntax, "invalid escape")
       remaining.countBytes(1)
       start = d.pos
-    elif c < ' ': reject(invalidSyntax, "unescaped control character")
+    elif c < ' ':
+      remaining.countBytes(d.pos - start - 1)
+      reject(invalidSyntax, "unescaped control character")
     elif c >= '\x80': high = true
     if used < 0 or used >= buf.len: reject(outOfRange, "invalid string block")
     buf[used] = c
@@ -205,6 +218,7 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
         decoded = newStringOfCap(used + min(d.input.len - first, d.pos - first + buf.len))
       flush()
       if keep and d.pos > first: decoded.add d.input.toOpenArray(first, d.pos - 1)
+  remaining.countBytes(d.pos - start)
   reject(invalidSyntax, "unterminated string")
 
 func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.raises: SerdeFailure.} =
@@ -214,15 +228,9 @@ func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.rai
   if c0 != '"': d.unexpectedValue(c0, "expected \"")
   inc d.pos
   let first = d.pos
-  var nonAscii = false
-  if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
-  let stop = scanRun(d.input, first, nonAscii)
-  if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
-  let c = d.input[stop]
-  if c < ' ': reject(invalidSyntax, "unescaped control character")
   var remaining = d.limits.maxStringBytes
-  remaining.countBytes(stop - first)
-  if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
+  let stop = scanPrefix(d.input, first, remaining)
+  let c = d.input[stop]
   if c == '"':
     d.pos = stop + 1
     return TextRun(plain: true, first: first)
@@ -306,9 +314,12 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
       if c == '\0': reject(invalidSyntax, "invalid escape")
       remaining.countBytes(1)
       start = d.pos
-    elif c < ' ': reject(invalidSyntax, "unescaped control character")
+    elif c < ' ':
+      remaining.countBytes(d.pos - start - 1)
+      reject(invalidSyntax, "unescaped control character")
     elif c >= '\x80': high = true
     emitByte(c)
+  remaining.countBytes(d.pos - start)
   reject(invalidSyntax, "unterminated string")
 
 func copySlice(dest: var array[KeyStackSize, char]; src: openArray[char]; first, count: int) {.inline.} =
@@ -451,15 +462,9 @@ when not defined(sersirJsonOwnedKeys):
     let keyStart = d.pos
     inc d.pos
     let first = d.pos
-    var nonAscii = false
-    if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
-    let stop = scanRun(d.input, first, nonAscii)
-    if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
-    let c = d.input[stop]
-    if c < ' ': reject(invalidSyntax, "unescaped control character")
     var remaining = d.limits.maxStringBytes
-    remaining.countBytes(stop - first)
-    if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
+    let stop = scanPrefix(d.input, first, remaining)
+    let c = d.input[stop]
     if c == '"':
       d.pos = stop + 1
       let last = stop - 1
@@ -503,16 +508,10 @@ func parseStringTokenInto*(input: openArray[char]; limits: DecodeLimits;
   if c0 != '"': d.unexpectedValue(c0, "expected \"")
   inc d.pos
   let first = d.pos
-  var nonAscii = false
-  if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
-  let stop = scanRun(d.input, first, nonAscii)
-  if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
-  let c = d.input[stop]
-  if c < ' ': reject(invalidSyntax, "unescaped control character")
   var remaining = d.limits.maxStringBytes
+  let stop = scanPrefix(d.input, first, remaining)
+  let c = d.input[stop]
   let prefixLen = stop - first
-  remaining.countBytes(prefixLen)
-  if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
   if c == '"':
     d.pos = stop + 1
     if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
