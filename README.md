@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/logo.svg" width="88" height="88" alt=""><br>
+  <img src="assets/logo.svg" width="112" height="112" alt=""><br>
   Sersir JSON
 </h1>
 
@@ -57,6 +57,6 @@ This record accepts keys in any order. For a stream, add `import sersir_json/io`
 
 - [Streaming](examples/streams.nim) · [Strings and views](examples/strings.nim) · [Limits and errors](examples/diagnostics.nim)
 - [Nested models](docs/models.md) · [Recipes](docs/recipes.md) · [Scanner and transport](docs/architecture.md) · [Benchmarks](docs/performance.md)
-- [Write a codec](https://github.com/gabbhack/sersir/blob/1af58709c8e24ef4d0960bd42b8b9769557897ef/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
+- [Write a codec](https://github.com/gabbhack/sersir/blob/fa75b3c8cfa326e91998e376e3cab03551798d29/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Protocol 4](sersir_json.nimble) · [MIT](LICENSE)
