@@ -14,19 +14,23 @@ func firstDigit(d: var ViewReader): int {.inline, raises: SerdeFailure.} =
     reject(invalidSyntax, "leading zero")
   result = i
 
+func exponent(d: var ViewReader) {.raises: SerdeFailure.} =
+  inc d.pos
+  if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] in {'+', '-'}: inc d.pos
+  d.digits()
+
 func suffix(d: var ViewReader) {.raises: SerdeFailure.} =
   if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] == '.':
     inc d.pos
     d.digits()
   if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] in {'e', 'E'}:
-    inc d.pos
-    if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] in {'+', '-'}: inc d.pos
-    d.digits()
+    d.exponent()
 
 func number(d: var ViewReader) {.raises: SerdeFailure.} =
   discard d.firstDigit()
   d.digits()
   d.suffix()
+  d.checkTokenEnd()
 
 template accumulate(input: openArray[char]; i: var int; n: var uint64) =
   # Keep both the cursor and the accumulator in locals on the native backend.
@@ -39,7 +43,7 @@ template accumulate(input: openArray[char]; i: var int; n: var uint64) =
 
 func integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: SerdeFailure.} =
   let c = d.peek()
-  if c notin {'-', '0'..'9'}: reject(wrongType, "expected integer")
+  if c notin {'-', '0'..'9'}: d.unexpectedValue(c, "expected integer")
   let negative = c == '-'
   let first = d.firstDigit()
   var i = first
@@ -47,8 +51,10 @@ func integer[I: int64|uint64](d: var ViewReader; t: typedesc[I]): I {.raises: Se
   accumulate(d.input, i, n)
   d.pos = i
   if i >= 0 and i < d.input.len and d.input[i] in {'.', 'e', 'E'}:
-    d.suffix() # Validate the syntax before reporting the type mismatch.
+    d.suffix() # Validate the syntax and token boundary before reporting the type mismatch.
+    d.checkTokenEnd()
     reject(wrongType, "expected integer")
+  d.checkTokenEnd()
   # Unsigned arithmetic wraps. Every 19-digit magnitude fits; for 20 digits
   # compare the original spelling, not the possibly wrapped accumulator.
   when I is uint64:
@@ -71,7 +77,8 @@ func readInt*(d: var ViewReader): int64 {.raises: SerdeFailure.} = d.integer(int
 func readUInt*(d: var ViewReader): uint64 {.raises: SerdeFailure.} = d.integer(uint64)
 
 func readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: SerdeFailure.} =
-  if d.peek() notin {'-', '0'..'9'}: reject(wrongType, "expected number")
+  let c = d.peek()
+  if c notin {'-', '0'..'9'}: d.unexpectedValue(c, "expected number")
   let start = d.pos
   let first = d.firstDigit()
   var i = first
@@ -86,15 +93,17 @@ func readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: Se
     scale = i - fraction
     if scale == 0: reject(invalidSyntax, "expected digit")
   d.pos = i
+  let hasExp = i >= 0 and i < d.input.len and d.input[i] in {'e', 'E'}
+  if hasExp:
+    d.exponent()
+  d.checkTokenEnd()
   # Both operands must be exactly representable. One division in the
   # destination precision then rounds once, even for float32.
   const powers = [1'i64, 10, 100, 1000, 10000, 100000, 1000000, 10000000,
     100000000, 1000000000, 10000000000, 100000000000, 1000000000000,
     10000000000000, 100000000000000, 1000000000000000]
   let maxDigits = if sizeof(F) == 4: 7 else: 15
-  if i >= 0 and i < d.input.len and d.input[i] in {'e', 'E'}:
-    d.suffix()
-  elif scale >= 0 and scale < powers.len and whole + scale <= maxDigits:
+  if not hasExp and scale >= 0 and scale < powers.len and whole + scale <= maxDigits:
     when F is float32:
       let value = float32(int64(mantissa)) / float32(powers[scale])
       return if start == first: F(value) else: F(-value)

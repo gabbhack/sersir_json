@@ -1,129 +1,122 @@
-# Adapter boundaries
+# Streams and limits
 
-Sersir defines value codecs, errors, derivation, borrowing and sequence traversal.
-This package defines the JSON wire representation and transport. No JSON imports
-in models. Import `sersir` to declare and use models.
+## Process an array
 
-- [text](../src/sersir_json/text.nim) defaults to a [checked block scanner](../src/sersir_json/scan.nim)
-  with statically checked input and result bounds. On C the first 40 bytes
-  are scalar so a short string inside a long array need not classify and then
-  replay an entire block. The following 32-byte reductions can vectorize.
-  Native keeps an eight-byte prefix and looks up eight byte classes at a time.
-  Both replay the first block containing a delimiter and handle the tail
-  scalarly, excluding high bytes after the delimiter. A longer prefix trades
-  some throughput near a block boundary for less speculation on short tokens;
-  [shortstrings](../bench/shortstrings.nim) measures both sides of the cutoffs.
-  `-d:sersirJsonFastScan`
-  opts into [bounded raw loads](../src/sersir_json/fastscan.nim) and SSE2
-  on amd64 C for runs of 32 bytes or more. Add `-d:sersirJsonNoSimd` for
-  word loads without SSE2. Neither implementation needs padding. Compare
-  both the stop offset and high-byte flag against the scalar oracle in
-  [tscan](../tests/tscan.nim). Only bytes before the delimiter count.
-- [views](../src/sersir_json/views.nim): one reader for owned, retained and
-  borrowed reads. With schema plans, look past JSON whitespace for the predicted
-  ASCII name, including quotes and colon. Only advance on a full match within
-  the current buffer. Match other names via
-  `sersir/keys.plannedIndex` after unescaping. A projection or perfect hash
-  never replaces full equality. `nextKnownField` returns a `KnownKey`, not a positional field.
-  Aliases map to the same slot. Strict and hook-enabled readers own unknown
-  names. Ordinary skips copy plain unknown names only for an error path;
-  escaped keys may require decoded storage.
-- [numbers](../src/sersir_json/numbers.nim): parse typed integers directly,
-  checking the original length and digits for overflow. Short decimals with
-  exactly representable operands round once in the target precision. Exponents
-  and longer decimals use the standard parser after JSON grammar validation.
-- [framing](../src/sersir_json/framing.nim): shared container grammar and skip
-  traversal, included in both readers after scalar operations are defined.
-  Unknown values use the same validation and budget as decoded values.
-- [writer](../src/sersir_json/writer.nim): generic output over a string or
-  buffered stream. Validate and size quoted strings before appending. Reserve
-  a top-level string if it exceeds the available capacity. Pass plain runs and
-  prequoted keys as read-only slices to `add`. Batch short runs and escapes in
-  a local 256-byte array; only that array exposes a mutable view. Only
-  validated plain `TextView` ranges bypass re-escaping. The writer holds the
-  source while encoding a borrowed document and checks span bounds. The
-  low-level two-argument `writer(source, output)` is a typed template: use
-  `source` and `output` instead of `input` and `buf` for named arguments.
-  It constructs a mutable cursor over a read-only input at the call site. [keyliteral](../src/sersir_json/keyliteral.nim)
-  quotes static schema fields at compile time. Skip the leading comma when
-  the actual emitted index is zero. Invalid names fail only when emitted.
-  Dynamic maps and manually written keys still use normal quoting.
-- [io](../src/sersir_json/io.nim): a separate `std/streams` import. A blocking
-  read returning zero means EOF. Short reads are allowed, even inside Unicode
-  escapes. Read tokens in place from the 4096-byte refill buffer. Copy only
-  tokens crossing a refill into reusable scratch. A `readChars` callback can
-  inspect plain text directly in either buffer. Escapes need decoded storage.
-  Never retain a slice after the callback returns. To report errors when
-  skipping an unknown value, retain a COW owner, not a slice, across refills.
-  A refill can then detach the buffer. Memory scales with the
-  largest token, nesting, current item and caller state, not just the buffer
-  size. A whole `readJson` result can occupy the entire input size. A single
-  unbounded token can do so too.
+Count paid orders as they arrive. `readJsonArray` calls the consumer
+for each order, so the application only keeps a counter.
 
-The writer drains a reusable string in 4096-byte blocks, including when a
-formatted number crosses a block boundary. Check the initial reservation
-before invoking a serializer or producer, and the separate float formatting
-buffer before appending its digits. A failed allocation in either returns
-`outOfRange`. `writeData` synchronously consumes the live bytes without a
-temporary NUL-terminated copy. Underlying stream exceptions
-become `ioFailure`. No transactional rollback, automatic flush, asynchronous I/O
-or multi-document protocol.
+```nim
+import sersir, sersir_json/io
+import std/[streams, syncio]
+
+type Order {.deserialize.} = object
+  status: string
+
+proc countPaid(paid: var int; order: sink Order) {.raises: SerdeFailure.} =
+  if order.status == "paid":
+    inc paid
+
+let input = """[
+  {"status":"paid"},
+  {"status":"pending"},
+  {"status":"paid"}
+]"""
+
+var paid = 0
+try:
+  let stream = newStringStream(input)
+  let count = readJsonArray(stream, Order, paid, countPaid)
+  echo paid, " of ", count, " orders paid"
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `2 of 3 orders paid`
+
+The example uses a string stream so you can run it anywhere. A blocking
+file stream works with the same consumer. Keep each item only as long
+as needed. Memory use also depends on the largest token, the current
+item and your callback's state.
+
+To produce an array, call `writeJsonArray(output, count, state, produce)`.
+Supply an exact nonnegative count. The producer receives `state` by
+`var` and returns one item per call. See [streams.nim](../examples/streams.nim).
+
+## Read and write a document
+
+Use `readJson` and `writeJson` when you need the whole object. This
+example marks a shipment as dispatched before forwarding it.
+
+```nim
+import sersir, sersir_json/io
+import std/[streams, syncio]
+
+type Shipment {.serde.} = object
+  orderId: int
+  dispatched: bool
+
+let input = """{"orderId":731,"dispatched":false}"""
+try:
+  var parcel = readJson(newStringStream(input), Shipment)
+  parcel.dispatched = true
+  let output = newStringStream()
+  discard writeJson(output, parcel)
+  echo output.data
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `{"orderId":731,"dispatched":true}`
+
+- **Framing.** Both readers consume one document through end of stream.
+  Short reads are fine. A zero-length read signals EOF. Frame persistent
+  connections yourself. The caller owns, flushes and closes the stream.
+- **Lifetimes.** The reader refills its buffer. Stream results cannot
+  borrow spans. Use a `readChars` callback to inspect a string within
+  one call and return an independent result.
+- **Failures.** Both writers return the number of bytes sent. A transport
+  failure raises `ioFailure`. Earlier callbacks may already have run
+  and a failed write can leave partial output.
 
 ## Decode limits
 
-- `maxDepth` counts open objects and arrays up to a hard ceiling of 128.
-  `maxItems` caps each container and `maxTotalItems` caps the sum of all
-  counts. Each array element or object member costs one item. JSON bytes
-  use integer arrays, so item limits apply and `maxBinaryBytes` has no effect.
-- `maxStringBytes` counts decoded UTF-8 bytes per string, including keys
-  and skipped text. A stream may buffer up to six source bytes per decoded
-  byte plus quotes before checking the exact length.
-- `maxInputBytes` includes whitespace, delimiters and raw escapes. A stream
-  reads at most one byte past this limit to check for EOF. Earlier callback
-  effects survive failure. Use this limit to bound long numeric tokens too.
-- These limits bound wire input. Heap use also depends on models, codecs,
-  retained input and consumer state. See the [example](../README.md#bound-untrusted-input)
-  and [boundary tests](../tests/tlimits.nim).
+Apply limits to the entire message, including unknown fields. Here
+`note` is too long even though the model only reads `orderId`.
 
-## Reproduce the key comparison
+```nim
+import sersir, sersir_json
+import std/syncio
 
-`bench/run.sh` builds `bench/strings.nim` twice per release backend (C and native). `-d:sersirJsonOwnedKeys`
-disables `nextPlannedField` and `nextKnownField`, retaining the generic
-string `case`. Both variants process the same four long keys (one alias), a
-long unescaped value and three scalar values. Seven batches of 10,000 calls;
-median time and total allocator calls. The benchmark-only memory module uses
-stock atomic ARC and `-d:nimTypeNames` to read the thread's allocator counter.
-It counts temporary blocks too, unlike live heap statistics.
+type Order {.deserialize.} = object
+  orderId: int
 
-Observed on Nimony `e5cbbd77`, Linux amd64, both backends:
+let input = """{"orderId":731,"note":"Leave at reception"}"""
+let limits = DecodeLimits(
+  maxDepth: 8, maxItems: 64, maxTotalItems: 256,
+  maxStringBytes: 16, maxInputBytes: 4096)
 
-| Mode | Owned keys, allocations/op | Slice lookup, allocations/op |
-|---|---:|---:|
-| `string` | 5 | 1 |
-| `TextView` | 4 | 0 |
-| `TextSpan` | 4 | 0 |
+try:
+  discard fromJson(input, Order, limits = limits)
+  echo "Accepted"
+except SerdeFailure as failure:
+  let e = diagnostic(failure)
+  echo e.kind, " at ", e.path
+```
 
-These are fixture results, not promises about other schemas or speed. The input
-exists before timing. Escapes, sequences, errors, unknown fields, output buffers
-and streams can allocate. Use [tests](../tests/tstreams.nim) for behavior, not
-benchmarks as correctness tests.
+Output: `outOfRange at /note`
 
-## Compare codec changes
+All readers accept `limits`. Bounds are inclusive. Exceeding one gives
+`outOfRange`, even when a closing quote is missing later. A negative
+limit gives `invalidValue`.
 
-The same command runs [hotpaths](../bench/hotpaths.nim) with normal slice
-lookup on each backend. It measures arrays of records, skipping unknown
-fields, integer and decimal arrays, ASCII, Unicode, sparse and dense escapes,
-buffer reuse and blocking `StringStream` I/O. Inputs are prepared before the
-timed loops. Stream cases include stream construction. Allocation counts
-include the destination and are totals across seven batches.
+| Limit | What it counts |
+|---|---|
+| `maxDepth` | Open arrays and objects, up to 128. This is the only finite default. |
+| `maxItems` | Elements in one array or members of one object. |
+| `maxTotalItems` | All elements and members across the document. |
+| `maxStringBytes` | Decoded UTF-8 bytes per key or value, including [escaped text](../examples/diagnostics.nim). |
+| `maxInputBytes` | The entire input, including whitespace, raw escapes and long numbers. A stream may probe one extra byte for EOF. |
 
-For a before/after comparison, use the same `bench/` sources, Nimony revision,
-core and release flags with each adapter checkout. Alternate runs on the same
-CPU, check the per-case checksums and compare medians across processes. Times
-are machine-specific; the zero-allocation checks are not timing thresholds.
-
-[records](../bench/records.nim) exercises short keys, misses, ordered and
-reversed wide records, aliases, flattened models, escaping, conditional fields
-and large arrays. See [measurements and tradeoffs](performance.md).
-The opt-in [Twitter benchmark](performance.md#twitterjson) compares an owned
-recursive model with a partial read and two output allocation policies.
+JSON uses integer arrays for byte sequences, so item limits apply.
+`maxBinaryBytes` has no effect here. Limit the transport before buffering
+and budget separately for decoded values and any retained input.

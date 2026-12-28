@@ -62,10 +62,13 @@ proc serialize*[S: Serializer](s: var S; v: TextView) {.raises: SerdeFailure.} =
   if v.shared: s.writePlainText(v.chars)
   else: serialize(s, v.chars)
 
-func peek(d: var ViewReader): char {.inline.} =
+func peek(d: var ViewReader): char {.inline, raises: SerdeFailure.} =
   while d.pos >= 0 and d.pos < d.input.len:
     let c = d.input[d.pos]
-    if c > ' ' or c notin {' ', '\t', '\r', '\n'}: return c
+    if c > ' ': return c
+    if c notin {' ', '\t', '\r', '\n'}:
+      if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
+      return c
     inc d.pos
   result = '\0'
 
@@ -73,11 +76,42 @@ func expect(d: var ViewReader; c: char; kind = invalidSyntax) {.inline, raises: 
   if d.peek() != c: reject(kind, "expected " & $c)
   inc d.pos
 
+func checkTokenEnd(d: var ViewReader) {.inline, raises: SerdeFailure.} =
+  if d.pos >= 0 and d.pos < d.input.len:
+    let c = d.input[d.pos]
+    if c notin TokenStops:
+      if c == '\0': reject(invalidSyntax, "raw NUL in JSON")
+      reject(invalidSyntax, "unexpected character after token")
+
 func keyword(d: var ViewReader; word: string) {.raises: SerdeFailure.} =
   for c in word:
     if d.pos < 0 or d.pos >= d.input.len or d.input[d.pos] != c:
       reject(invalidSyntax, "invalid JSON keyword")
     inc d.pos
+
+func bareKeyword(d: var ViewReader; word: string) {.inline, raises: SerdeFailure.} =
+  d.keyword(word)
+  d.checkTokenEnd()
+
+func number(d: var ViewReader) {.raises: SerdeFailure.}
+
+func skipBareScalar(d: var ViewReader) {.raises: SerdeFailure.} =
+  case d.peek()
+  of 'n': d.bareKeyword("null")
+  of 't': d.bareKeyword("true")
+  of 'f': d.bareKeyword("false")
+  of '-', '0'..'9': d.number()
+  else: reject(invalidSyntax, "expected a JSON value")
+
+func unexpectedValue(d: var ViewReader; c: char; expected: string) {.noreturn, raises: SerdeFailure.} =
+  case c
+  of '"', '[', '{': reject(wrongType, expected)
+  of 't', 'f', 'n', '-', '0'..'9':
+    d.skipBareScalar()
+    reject(wrongType, expected)
+  else:
+    if c == '\0': reject(invalidSyntax, "unexpected end of input")
+    reject(invalidSyntax, "expected a JSON value")
 
 func hex4(d: var ViewReader): int {.raises: SerdeFailure.} =
   result = 0
@@ -95,6 +129,17 @@ func hex4(d: var ViewReader): int {.raises: SerdeFailure.} =
 func countBytes(remaining: var int; n: int) {.inline, raises: SerdeFailure.} =
   if n > remaining: reject(outOfRange, "string byte limit exceeded")
   remaining -= n
+
+func scanPrefix(input: openArray[char]; first: int; remaining: var int): int
+    {.inline, raises: SerdeFailure, ensures: result >= 0 and result < input.len.} =
+  var nonAscii = false
+  if first < 0 or first > input.len: reject(invalidSyntax, "invalid string start")
+  result = scanRun(input, first, nonAscii)
+  # Count the bytes already consumed before diagnosing a later bad terminator.
+  remaining.countBytes(result - first)
+  if result < 0 or result >= input.len: reject(invalidSyntax, "unterminated string")
+  if input[result] < ' ': reject(invalidSyntax, "unescaped control character")
+  if nonAscii: checkUtf8(input.toOpenArray(first, result - 1))
 
 func unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
   var code = d.hex4()
@@ -151,7 +196,9 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       if c == '\0': reject(invalidSyntax, "invalid escape")
       remaining.countBytes(1)
       start = d.pos
-    elif c < ' ': reject(invalidSyntax, "unescaped control character")
+    elif c < ' ':
+      remaining.countBytes(d.pos - start - 1)
+      reject(invalidSyntax, "unescaped control character")
     elif c >= '\x80': high = true
     if used < 0 or used >= buf.len: reject(outOfRange, "invalid string block")
     buf[used] = c
@@ -171,22 +218,19 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
         decoded = newStringOfCap(used + min(d.input.len - first, d.pos - first + buf.len))
       flush()
       if keep and d.pos > first: decoded.add d.input.toOpenArray(first, d.pos - 1)
+  remaining.countBytes(d.pos - start)
   reject(invalidSyntax, "unterminated string")
 
 func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.raises: SerdeFailure.} =
   # Return the start of a plain slice ending just before the closing quote.
   # Escaped tokens have no offset; validate even when not keeping the bytes.
-  d.expect('"', wrongType)
+  let c0 = d.peek()
+  if c0 != '"': d.unexpectedValue(c0, "expected \"")
+  inc d.pos
   let first = d.pos
-  var nonAscii = false
-  if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid string start")
-  let stop = scanRun(d.input, first, nonAscii)
-  if stop >= d.input.len: reject(invalidSyntax, "unterminated string")
-  let c = d.input[stop]
-  if c < ' ': reject(invalidSyntax, "unescaped control character")
   var remaining = d.limits.maxStringBytes
-  remaining.countBytes(stop - first)
-  if nonAscii: checkUtf8(d.input.toOpenArray(first, stop - 1))
+  let stop = scanPrefix(d.input, first, remaining)
+  let c = d.input[stop]
   if c == '"':
     d.pos = stop + 1
     return TextRun(plain: true, first: first)
@@ -194,6 +238,109 @@ func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.rai
   d.pos = stop
   d.escaped(keep, decoded, remaining)
   result = TextRun(plain: false)
+
+const KeyStackSize* = 512
+
+func maxNameLen*(names: openArray[string]): int {.inline.} =
+  result = 0
+  for i in 0 ..< names.len:
+    if names[i].len > result: result = names[i].len
+
+func putByte(buf: var array[KeyStackSize, char]; used: var int; b: char) {.inline.} =
+  let i = used
+  if i >= 0 and i < buf.len:
+    buf[i] = b
+    used = i + 1
+
+func appendUtf8(buf: var array[KeyStackSize, char]; used: var int; rune: Rune) {.inline.} =
+  let code = ord(rune)
+  if code <= 0x7f:
+    putByte(buf, used, char(code))
+  elif code <= 0x7ff:
+    putByte(buf, used, char(0xc0 or (code shr 6)))
+    putByte(buf, used, char(0x80 or (code and 0x3f)))
+  elif code <= 0xffff:
+    putByte(buf, used, char(0xe0 or (code shr 12)))
+    putByte(buf, used, char(0x80 or ((code shr 6) and 0x3f)))
+    putByte(buf, used, char(0x80 or (code and 0x3f)))
+  else:
+    putByte(buf, used, char(0xf0 or (code shr 18)))
+    putByte(buf, used, char(0x80 or ((code shr 12) and 0x3f)))
+    putByte(buf, used, char(0x80 or ((code shr 6) and 0x3f)))
+    putByte(buf, used, char(0x80 or (code and 0x3f)))
+
+func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen: var int;
+    overflow: var bool; overflowToken: var string; keepOverflow: var bool;
+    names: openArray[string]; canSkip: bool; remaining: var int) {.raises: SerdeFailure.} =
+  var high = false
+  var start = d.pos
+  template spill() =
+    if not overflow:
+      overflow = true
+      keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
+      if keepOverflow and keyLen > 0:
+        overflowToken.add keyBuf.toOpenArray(0, keyLen - 1)
+  template emitByte(b: char) =
+    if not overflow and keyLen >= 0 and keyLen < keyBuf.len:
+      keyBuf[keyLen] = b
+      inc keyLen
+    else:
+      spill()
+      if keepOverflow: overflowToken.add b
+  while d.pos >= 0 and d.pos < d.input.len:
+    var c = d.input[d.pos]
+    inc d.pos
+    if c == '\\' or c == '"':
+      remaining.countBytes(d.pos - start - 1)
+      if high:
+        checkUtf8(d.input.toOpenArray(start, d.pos - 2))
+        high = false
+      if c == '"': return
+      if d.pos < 0 or d.pos >= d.input.len: reject(invalidSyntax, "truncated escape")
+      let code = d.input[d.pos]
+      inc d.pos
+      if code == 'u':
+        let rune = d.unicodeEscape()
+        let n = size(rune)
+        remaining.countBytes(n)
+        if not overflow and keyLen >= 0 and keyLen + n <= keyBuf.len:
+          appendUtf8(keyBuf, keyLen, rune)
+        else:
+          spill()
+          if keepOverflow: overflowToken.add rune
+        start = d.pos
+        continue
+      c = unescape(code)
+      if c == '\0': reject(invalidSyntax, "invalid escape")
+      remaining.countBytes(1)
+      start = d.pos
+    elif c < ' ':
+      remaining.countBytes(d.pos - start - 1)
+      reject(invalidSyntax, "unescaped control character")
+    elif c >= '\x80': high = true
+    emitByte(c)
+  remaining.countBytes(d.pos - start)
+  reject(invalidSyntax, "unterminated string")
+
+func copySlice(dest: var array[KeyStackSize, char]; src: openArray[char]; first, count: int) {.inline.} =
+  for i in 0 ..< count:
+    let idx = first + i
+    if i < dest.len and idx >= 0 and idx < src.len:
+      dest[i] = src[idx]
+
+func finishEscapedPrefix(d: var ViewReader; first, stop: int; keyBuf: var array[KeyStackSize, char];
+    keyLen: var int; overflow: var bool; overflowToken: var string; keepOverflow: var bool;
+    names: openArray[string]; canSkip: bool; remaining: var int) {.raises: SerdeFailure.} =
+  let prefixLen = stop - first
+  if prefixLen >= 0 and prefixLen <= keyBuf.len:
+    copySlice(keyBuf, d.input, first, prefixLen)
+    keyLen = prefixLen
+  else:
+    overflow = true
+    keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
+    if keepOverflow and prefixLen > 0: overflowToken.add d.input.toOpenArray(first, stop - 1)
+  d.pos = stop
+  d.escapedKey(keyBuf, keyLen, overflow, overflowToken, keepOverflow, names, canSkip, remaining)
 
 func skipText(d: var ViewReader): TextRun {.raises: SerdeFailure.} =
   var unused = ""
@@ -237,87 +384,185 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextView]): TextView {.
   result = d.readTextView()
 
 func readBool*(d: var ViewReader): bool {.raises: SerdeFailure.} =
-  case d.peek()
-  of 't': d.keyword("true"); result = true
-  of 'f': d.keyword("false"); result = false
-  else: reject(wrongType, "expected boolean")
+  let c = d.peek()
+  case c
+  of 't': d.bareKeyword("true"); result = true
+  of 'f': d.bareKeyword("false"); result = false
+  else: d.unexpectedValue(c, "expected boolean")
 
 func readPresence*(d: var ViewReader): bool {.raises: SerdeFailure.} =
   result = d.peek() != 'n'
-  if not result: d.keyword("null")
+  if not result: d.bareKeyword("null")
 
 include numbers
 
 func finishRead*(d: var ViewReader) {.raises: SerdeFailure.} =
-  discard d.peek()
-  if d.pos >= 0 and d.pos < d.input.len and d.input[d.pos] == '\0': reject(invalidSyntax, "raw NUL in JSON")
-  if d.pos != d.input.len: reject(trailingData, "expected end of input")
+  if d.peek() != '\0': reject(trailingData, "expected end of input")
 
 func skipKey(d: var ViewReader) {.raises: SerdeFailure.} = discard d.skipText()
 func skipScalar(d: var ViewReader) {.raises: SerdeFailure.} =
-  case d.peek()
-  of '"': discard d.skipText()
-  of 'n': d.keyword("null")
-  of 't', 'f': discard d.readBool()
-  of '-', '0'..'9': d.number()
-  else: reject(invalidSyntax, "expected a JSON value")
+  if d.peek() == '"': discard d.skipText()
+  else: d.skipBareScalar()
 
 type Reader = ViewReader
 include framing
 
 # Retain a baseline for adapter conformance and allocation benchmarks.
 when not defined(sersirJsonOwnedKeys):
-  proc nextKnownField*(d: var ViewReader; index: RecordPosition; names: openArray[
-      string]): KnownKey {.raises: SerdeFailure.} =
-    if not d.more(int(index), '}'): return KnownEnd()
-    var token = ""
-    let run = d.scanText(true, token)
-    let last = d.pos - 2
+  # Cold path for escaped keys: kept out of line so the 512-byte stack buffer
+  # and maxNameLen check never affect the plain unescaped key fast path.
+  proc readEscapedKey(d: var ViewReader; keyStart, first, stop: int; remaining: var int;
+      names: openArray[string]; plan: openArray[KeyPlanEntry];
+      canSkip: bool; dest: out MatchedField) {.noinline, raises: SerdeFailure.} =
+    var keyBuf = default(array[KeyStackSize, char])
+    var keyLen = 0
+    var overflow = false
+    var keepOverflow = false
+    var overflowToken = ""
+    d.finishEscapedPrefix(first, stop, keyBuf, keyLen, overflow, overflowToken, keepOverflow,
+      names, canSkip, remaining)
+    let keyEnd = d.pos - 1
     d.expect(':')
-    if not run.plain: result = lookup(token, names)
-    else: result = lookup(d.input.toOpenArray(run.first, last), names)
-
-  # Decode only on a prediction miss. Fill the caller's result in place:
-  # PlanUnknown may own a string, whereas the common PlanHit never needs one.
-  proc readUnpredictedKey(d: var ViewReader; names: openArray[string]; plan: openArray[int];
-      canSkip: bool; dest: out PlanMatch) {.raises: SerdeFailure.} =
     var hit = SpellingHint(found: false)
-    var token = ""
-    let run = d.scanText(true, token)
-    let last = d.pos - 2
-    d.expect(':')
-    if not run.plain: hit = plannedIndex(token, names, plan)
-    else: hit = plannedIndex(d.input.toOpenArray(run.first, last), names, plan)
+    if not overflow:
+      hit = matchKey(keyBuf.toOpenArray(0, keyLen - 1), names, plan)
+    elif keepOverflow:
+      hit = matchKey(overflowToken, names, plan)
     if hit.found:
-      dest = PlanHit(spelling: hit.id)
+      dest = MatchHit(spelling: hit.id)
       return
     if canSkip:
-      # atPath evaluates its name only if skipValue raises. The input is
-      # immutable, so the slice is still available after any nested skip.
-      atPath(if not run.plain: token else: ownedKey(d.input.toOpenArray(run.first, last))):
+      atPath(parseStringToken(d.input.toOpenArray(keyStart, keyEnd), d.limits)):
         d.skipValue()
-      dest = PlanSkipped()
+      dest = MatchSkipped()
       return
-    let unknown = if not run.plain: move(token) else: ownedKey(d.input.toOpenArray(run.first, last))
-    dest = PlanUnknown(name: ensureMove(unknown))
+    let unknown =
+      if overflow: move(overflowToken)
+      else: ownedKey(keyBuf.toOpenArray(0, keyLen - 1))
+    dest = MatchUnknown(name: ensureMove(unknown))
 
-  proc nextPlannedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
-      plan: openArray[int]; canSkip: bool): PlanMatch {.inline, raises: SerdeFailure.} =
-    if not d.more(int(index), '}'): return PlanEnd()
+  # Decode only on a prediction miss. Fill the caller's result in place:
+  # MatchUnknown may own a string, whereas the common MatchHit never needs one.
+  proc readUnpredictedKey(d: var ViewReader; names: openArray[string]; plan: openArray[KeyPlanEntry];
+      canSkip: bool; dest: out MatchedField) {.raises: SerdeFailure.} =
+    if names.len == 0 and canSkip:
+      let c = d.peek()
+      if c != '"': d.unexpectedValue(c, "expected \"")
+      let start = d.pos
+      let run = d.skipText()
+      let keyEnd = d.pos - 1
+      d.expect(':')
+      atPath(if run.plain: ownedKey(d.input.toOpenArray(run.first, keyEnd - 1))
+        else: parseStringToken(d.input.toOpenArray(start, keyEnd), d.limits)):
+        d.skipValue()
+      dest = MatchSkipped()
+      return
+    let c0 = d.peek()
+    if c0 != '"': d.unexpectedValue(c0, "expected \"")
+    let keyStart = d.pos
+    inc d.pos
+    let first = d.pos
+    var remaining = d.limits.maxStringBytes
+    let stop = scanPrefix(d.input, first, remaining)
+    let c = d.input[stop]
+    if c == '"':
+      d.pos = stop + 1
+      let last = stop - 1
+      d.expect(':')
+      let hit = matchKey(d.input.toOpenArray(first, last), names, plan)
+      if hit.found:
+        dest = MatchHit(spelling: hit.id)
+        return
+      if canSkip:
+        # atPath evaluates its name only if skipValue raises. The input is
+        # immutable, so the slice is still available after any nested skip.
+        atPath(ownedKey(d.input.toOpenArray(first, last))):
+          d.skipValue()
+        dest = MatchSkipped()
+        return
+      dest = MatchUnknown(name: ownedKey(d.input.toOpenArray(first, last)))
+      return
+    d.readEscapedKey(keyStart, first, stop, remaining, names, plan, canSkip, dest)
+
+  proc nextMatchedField*(d: var ViewReader; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+      plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.inline, raises: SerdeFailure.} =
+    if not d.more(int(index), '}'): return MatchEnd()
     if expectedKey(d.input, d.pos, d.limits.maxStringBytes, names, expected):
-      return PlanHit(spelling: expected.id)
+      return MatchHit(spelling: expected.id)
     d.readUnpredictedKey(names, plan, canSkip, result)
 
 func checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFailure.} =
   limits.checkLimits()
   if input.len > limits.maxInputBytes: reject(outOfRange, "input byte limit exceeded")
 
-func validateScalar*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
-  ## For stream tokens, including arbitrary-precision numbers in skipped fields.
-  checkInput(input, limits)
-  var d = ViewReader(input: input, limits: limits, mode: readOwned)
+func tokenReader(input: openArray[char]; limits: DecodeLimits): ViewReader {.inline.} =
+  ViewReader(input: input, limits: limits, mode: readOwned)
+
+func parseStringTokenInto*(input: openArray[char]; limits: DecodeLimits;
+    keyBuf: var array[KeyStackSize, char]; keyLen: var int; overflow: var bool;
+    overflowToken: var string; keepOverflow: var bool;
+    names: openArray[string]; canSkip: bool) {.raises: SerdeFailure.} =
+  ## Decode one isolated escaped string token into a caller stack buffer when it fits.
+  var d = tokenReader(input, limits)
+  let c0 = d.peek()
+  if c0 != '"': d.unexpectedValue(c0, "expected \"")
+  inc d.pos
+  let first = d.pos
+  var remaining = d.limits.maxStringBytes
+  let stop = scanPrefix(d.input, first, remaining)
+  let c = d.input[stop]
+  let prefixLen = stop - first
+  if c == '"':
+    d.pos = stop + 1
+    if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+    if prefixLen >= 0 and prefixLen <= keyBuf.len:
+      copySlice(keyBuf, input, first, prefixLen)
+      keyLen = prefixLen
+    else:
+      overflow = true
+      keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
+      if keepOverflow and prefixLen > 0: overflowToken.add input.toOpenArray(first, stop - 1)
+    return
+  d.finishEscapedPrefix(first, stop, keyBuf, keyLen, overflow, overflowToken, keepOverflow,
+    names, canSkip, remaining)
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseStringToken*(input: openArray[char]; limits: DecodeLimits): string {.raises: SerdeFailure.} =
+  ## Decode one isolated string token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readString()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseBoolToken*(input: openArray[char]; limits: DecodeLimits): bool {.raises: SerdeFailure.} =
+  ## Decode one isolated boolean token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readBool()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseIntToken*(input: openArray[char]; limits: DecodeLimits): int64 {.raises: SerdeFailure.} =
+  ## Decode one isolated signed integer token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readInt()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseUIntToken*(input: openArray[char]; limits: DecodeLimits): uint64 {.raises: SerdeFailure.} =
+  ## Decode one isolated unsigned integer token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readUInt()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func parseFloatToken*[F: SomeFloat](input: openArray[char]; t: typedesc[F];
+    limits: DecodeLimits): F {.raises: SerdeFailure.} =
+  ## Decode one isolated float token without checking document trailing data.
+  var d = tokenReader(input, limits)
+  result = d.readFloat(F)
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
+
+func validateScalarToken*(input: openArray[char]; limits = DefaultDecodeLimits) {.raises: SerdeFailure.} =
+  ## Validate one isolated scalar token, including arbitrary-precision numbers in skipped fields.
+  var d = tokenReader(input, limits)
   d.skipScalar()
-  d.finishRead()
+  if d.pos != input.len: reject(invalidSyntax, "unexpected character after token")
 
 proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedesc[T];
     limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =

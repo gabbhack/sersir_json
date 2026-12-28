@@ -13,14 +13,22 @@ checkSkip(fromJson, """{"extra":[{"k":[false,2]},null],"a":1}""")
 checkBytesWriter(toJson, "[0,128,255]")
 checkBytesReader(fromJson, "[0,128,255]")
 checkNumbers(toJson, fromJson)
+checkKindReader(fromJson, "null", "true", "42", "\"hi\"", "[1]", """{"a":"x"}""", "")
+checkKindSkip(fromJson, "[1]")
 when not defined(sersirJsonOwnedKeys):
   checkFieldLookup(fromJson, """{"\u0062":2,"a/~":1}""")
+  checkFieldSkip(fromJson, """{"extra":[{"k":[false,2]},null],"a":1}""")
 
 # Adapt a stream reader to the same suite with a fresh source for each test.
 template readOne(text, T: untyped): untyped = readJson(newStringStream(text), T)
 checkReader(readOne, wire, "[1,", "true false", "[[1,128]]")
 checkNamedReader(readOne, """{"b":2,"a":1}""", """{"a":1,"a":2}""", """{"a":1}""", """{"a/~":1}""")
 checkSkip(readOne, """{"extra":[{"k":[false,2]},null],"a":1}""")
+checkKindReader(readOne, "null", "true", "42", "\"hi\"", "[1]", """{"a":"x"}""", "")
+checkKindSkip(readOne, "[1]")
+when not defined(sersirJsonOwnedKeys):
+  checkFieldLookup(readOne, """{"\u0062":2,"a/~":1}""")
+  checkFieldSkip(readOne, """{"extra":[{"k":[false,2]},null],"a":1}""")
 
 for text in ["[", "[1,", "[1,]", "[1,,2]"]:
   assert rejected(fromJson(text, seq[int])).kind == invalidSyntax

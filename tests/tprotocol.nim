@@ -54,14 +54,13 @@ type Internal = object
 assert not compiles(toJson(Internal(secret: 1)))
 
 type
-  Open = object
+  Open {.serde.} = object
     id {.aliases("old").}: int
     flag {.defaultValue: true.}: bool
-    note: Opt[string]
-  Strict {.serde(denyUnknownFields, renameAll(SnakeCase)).} = object
+    note {.defaultValue.}: Opt[string]
+  Strict {.deserialize(denyUnknownFields, renameAll(SnakeCase)).} = object
     userId: int
     ignored {.skipDeserializing, aliases("old").}: bool
-deriveSerde(Open)
 let row = must(fromJson("""{"extra":[{},false],"old":7}""", Open))
 assert row.id == 7 and row.flag and row.note.isNone
 expectError(rejected(fromJson("""{"id":1,"old":2}""", Open)), duplicateField, "/old")
