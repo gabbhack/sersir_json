@@ -77,4 +77,4 @@ JSON Pointer path. Limits are inclusive. Exceeding one gives `outOfRange`
 even if a later closing quote is missing. A negative limit gives `invalidValue`.
 
 See [limit accounting](architecture.md#decode-limits), [scanner measurements](performance.md)
-and [writing a custom codec](https://github.com/gabbhack/sersir/blob/f547142db74fa25a7d17536472a02552ec2a2969/docs/codecs.md).
+and [writing a custom codec](https://github.com/gabbhack/sersir/blob/c86a3e1484e7de5bc527db56f146e50eb70879ed/docs/codecs.md).
