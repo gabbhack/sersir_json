@@ -57,6 +57,6 @@ This record accepts keys in any order. For a stream, add `import sersir_json/io`
 
 - [Streaming](examples/streams.nim) · [Strings and views](examples/strings.nim) · [Limits and errors](examples/diagnostics.nim)
 - [Nested models](docs/models.md) · [Recipes](docs/recipes.md) · [Scanner and transport](docs/architecture.md) · [Benchmarks](docs/performance.md)
-- [Write a codec](https://github.com/gabbhack/sersir/blob/a35fe821367b33aca4d4cde7f58b15755c244497/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
+- [Write a codec](https://github.com/gabbhack/sersir/blob/8f68e8ed0786a5ae5b4a61a0f5d2b7a2e3e1b49f/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Protocol 4](sersir_json.nimble) · [MIT](LICENSE)
