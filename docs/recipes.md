@@ -89,7 +89,7 @@ except SerdeFailure as failure:
 
 Output: `{"id":731,"paid":true}`
 
-A bad ID has the path `/id`. See the [rules for wrappers and flat records](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/annotations.md#transparent-wrappers-and-flat-records).
+A bad ID has the path `/id`. See the [rules for wrappers and flat records](https://github.com/gabbhack/sersir/blob/ca337c10d19997dac99c889c3effdffab061eea7/docs/annotations.md#transparent-wrappers-and-flat-records).
 
 ## Reuse output storage
 

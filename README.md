@@ -14,25 +14,14 @@
 
 ## Install
 
-Use [Nimony 0.6.5](https://github.com/nim-lang/nimony/commit/e5cbbd7794d574cfa4be22057ba1f9c851d80b74)
-on Linux x86-64. In an empty directory, install the 1.0 release candidate
-with [Pnak](https://nimony.org/tools.html#pnak).
-
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
-pnak fetch
-```
-
-After 1.0 reaches `main`, use this alternative in a fresh directory.
+Use [Nimony 0.6.5](https://github.com/nim-lang/nimony/commit/e5cbbd7794d574cfa4be22057ba1f9c851d80b74) on Linux x86-64.
+[Pnak](https://nimony.org/tools.html#pnak) fetches the matching [Sersir core](https://github.com/gabbhack/sersir).
+Run these commands in an empty directory.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
 pnak fetch
 ```
-
-Both install the matching [Sersir core](https://github.com/gabbhack/sersir).
-When changing a dependency in an existing project with a `pnak.nif` lockfile,
-run `pnak pin` before `pnak fetch`.
 
 ## Try JSON
 
@@ -61,6 +50,6 @@ Output: `{"orderId":731,"status":"paid"}`
 
 - [Read nested records](docs/models.md) · [Handle missing fields](docs/recipes.md) · [Choose a string lifetime](docs/guide.md#choose-a-string-lifetime)
 - [Process a stream](docs/architecture.md) · [Set decode limits](docs/architecture.md#decode-limits) · [Reuse output buffers](docs/performance.md)
-- [Write a codec](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
+- [Write a codec](https://github.com/gabbhack/sersir/blob/ca337c10d19997dac99c889c3effdffab061eea7/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Protocol 4](sersir_json.nimble) · [MIT](LICENSE)

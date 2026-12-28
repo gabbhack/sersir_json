@@ -126,6 +126,6 @@ are machine-specific; the zero-allocation checks are not timing thresholds.
 
 [records](../bench/records.nim) exercises short keys, misses, ordered and
 reversed wide records, aliases, flattened models, escaping, conditional fields
-and large arrays. See [measurements and tradeoffs](performance.md).
+and large arrays. See [how to run the benchmarks](performance.md).
 The opt-in [Twitter benchmark](performance.md#twitterjson) compares an owned
 recursive model with a partial read and two output allocation policies.

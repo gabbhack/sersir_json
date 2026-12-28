@@ -26,17 +26,14 @@ Output: `{"orderId":731,"status":"paid"}`
 
 ## Read and write a record
 
-Save the example above as `example.nim`. With [Nimony and Pnak](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/compiler.md)
-installed, run these commands in a new directory for the 1.0 release candidate.
+Save the example above as `example.nim`. With [Nimony and Pnak](https://github.com/gabbhack/sersir/blob/ca337c10d19997dac99c889c3effdffab061eea7/docs/compiler.md)
+installed, run these commands in a new directory.
 
 ```sh
-echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
+echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
 pnak fetch
 nimony c -r example.nim
 ```
-
-Once 1.0 reaches `main`, omit `#release/1.0-work`. See [installation](../README.md#install)
-for an existing project.
 
 A checkout service renamed `id` to `orderId`. The `aliases` annotation
 accepts either key. Writing the model always uses `orderId`.
@@ -70,7 +67,7 @@ A `TextView` can retain the complete input. `view.chars` borrows its text.
 Use `$view` for a standalone string. Escaped text gets separate storage
 unless `copyEscapes = false` rejects it.
 
-Borrowed documents are experimental. Keep the document by value and the
+The borrowing API is unstable. Keep the document by value and the
 input alive and unchanged. Resolve a span through its original document,
 as in `doc[doc.value.sku]`. Escapes in a span field fail. Pass the whole
 document to the writer. Avoid storing raw slices in a `seq` or `ref`.
@@ -99,7 +96,7 @@ you receive from other systems.
 | `Opt[T]` | Value or `null`. Writing `some(none)` fails because it would lose the outer option. |
 | Native sum | One [constructor key and its payload](models.md) by default |
 
-A [custom codec](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/codecs.md)
+A [custom codec](https://github.com/gabbhack/sersir/blob/ca337c10d19997dac99c889c3effdffab061eea7/docs/codecs.md)
 must emit exactly one complete value per call. An empty value, a second
 value, a missing child after `writePresence(true)` or an open container
 gives `invalidValue`.

@@ -80,5 +80,5 @@ repeated or extra tags fail. Even `Pending()` carries an empty object,
 
 Internal and adjacent tags must come first. Use an ordinary
 `case kind: K` selector if the tag can arrive after the payload.
-See [named layouts](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/models.md#choose-a-named-sum-layout)
+See [named layouts](https://github.com/gabbhack/sersir/blob/ca337c10d19997dac99c889c3effdffab061eea7/docs/models.md#choose-a-named-sum-layout)
 for the full rules.
