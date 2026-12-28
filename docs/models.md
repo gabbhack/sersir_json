@@ -1,44 +1,84 @@
 # Nested models
 
-The model module needs only `sersir`. The client chooses the adapter
-and the concrete text representation. This example retains the JSON input.
+## Read a shipping address
+
+Read the fields a shipping label needs. The reader validates and skips
+the extra `country` field inside `shipTo`.
 
 ```nim
-import sersir_json
-import sersir
-import std/assertions
+import sersir, sersir_json
+import std/syncio
 
 type
-  Outcome[T, E] {.serde.} = object
-    case
-    of Pending: discard
-    of Ready: data: T
-    of Failed: reason: E
-  Header[Id: SomeSignedInt] {.serde.} = object of RootObj
-    id: Id
-  Reply[T] {.serde.} = object of Header[int]
-    outcome: Outcome[T, string]
-let wire = """{"id":7,"outcome":{"Ready":{"data":"hello"}}}"""
+  Address {.deserialize.} = object
+    city: string
+  Order {.deserialize.} = object
+    orderId: int
+    shipTo: Address
+
+let input = """{
+  "orderId": 731,
+  "shipTo": {"city": "Portland", "country": "US"}
+}"""
+
 try:
-  let r = fromJsonView(wire, Reply[TextView])
-  case r.outcome
-  of Ready(data):
-    assert data.sharesInput
-    assert data.chars[0] == 'h'
-  else: assert false
-  let text = toJson(r)
-  assert text == wire
-except SerdeFailure as e: panic diagnostic(e).message
+  let order = fromJson(input, Order)
+  echo "Ship order ", order.orderId, " to ", order.shipTo.city
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
 ```
 
-The default native sum uses exactly one external tag. Unrecognized or additional tags
-fail, even when the payload permits unknown fields. Empty constructors use
-an empty object. Use [an internal, adjacent or untagged layout](https://github.com/gabbhack/sersir/blob/7b59be1533e29b1740c90181151a47c4baa5b8dc/docs/models.md#choose-a-named-sum-layout)
-for a different wire schema. Internal and adjacent tags must come first.
-Ordinary `case kind: ...` objects keep the tag in the object;
-the tag can follow its payload. `untagged` infers the branch from keys.
+Output: `Ship order 731 to Portland`
 
-Both `{.serde.}` and `deriveSerde` support field aliases, defaults, directional
-skips and hooks. Both skip unknown values after validating them. Set
-`denyUnknownFields` to reject extras or `onUnknownKeys` to observe them.
-See [wire fixtures](../tests/tmodels.nim) and [annotation tests](../tests/tderive.nim).
+Put `denyUnknownFields` on `Address` to reject extra address keys, or
+`onUnknownKeys(report)` to observe them. Each record controls its own
+policy. The path for a missing city is `/shipTo/city`.
+
+When splitting the program into modules, import `sersir` with the model
+declarations. Import `sersir` and `sersir_json` where you read or write.
+Use `{.serde.}` for both directions or `{.serialize.}` for output only.
+
+## Handle a delivery update
+
+Each status carries different data. Use a native sum to select a
+constructor from the outer key. Here `TextView` can share the input
+string for the tracking number.
+
+```nim
+import sersir, sersir_json
+import std/syncio
+
+type Delivery[T] {.serde.} = object
+  case
+  of Pending: discard
+  of Shipped: tracking: T
+  of Cancelled: reason: string
+
+let input = """{"Shipped":{"tracking":"PK731"}}"""
+try:
+  let update = fromJsonView(input, Delivery[TextView])
+  case update
+  of Pending(): echo "Waiting for dispatch"
+  of Shipped(code): echo "Track ", $code
+  of Cancelled(reason): echo reason
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `Track PK731`
+
+The default layout accepts exactly one constructor key. Unknown,
+repeated or extra tags fail. Even `Pending()` carries an empty object,
+`{"Pending":{}}`.
+
+| JSON shape | Model option |
+|---|---|
+| `{"Shipped":{"tracking":"PK731"}}` | Default external tag |
+| `{"state":"Shipped","tracking":"PK731"}` | `tag("state")` |
+| `{"state":"Shipped","data":{"tracking":"PK731"}}` | `tag("state"), content("data")` |
+| `{"tracking":"PK731"}` | `untagged` with distinct branch keys |
+
+Internal and adjacent tags must come first. Use an ordinary
+`case kind: K` selector if the tag can arrive after the payload.
+See [named layouts](https://github.com/gabbhack/sersir/blob/96204f2361a50448ca4532f968c076cedda4f55a/docs/models.md#choose-a-named-sum-layout)
+for the full rules.

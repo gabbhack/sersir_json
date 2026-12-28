@@ -1,13 +1,25 @@
-## Standalone consumer compiled by pnak.sh with the allocation counter enabled.
-import std/strutils
+## Standalone JSON consumer compiled by pnak.sh with the allocation counter enabled.
+import std/[strutils, syncio]
 import sersir, sersir/keys, sersir_json
 
-when not declared(plannedIndex):
-  {.error: "Expected Sersir with planned key lookup".}
+when SersirProtocolVersion != 4 or not declared(matchKey):
+  {.error: "Expected Sersir Protocol 4 with key lookup".}
 
-type Record {.serde.} = object
-  id: int
-  ok: bool
+type
+  Record {.serde.} = object
+    id: int
+    ok: bool
+
+  Recipient = object
+    case
+    of ChatNumber: number: int64
+    of Channel: username: string
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
 
 let input = "{" & repeat("\"this-is-an-unknown-key-longer-than-inline-storage\":[1],", 8) & "\"id\":42,\"ok\":true}"
 try:
@@ -16,4 +28,9 @@ try:
   if allocations() != before: panic "skipping unknown keys allocated memory"
   if record.id != 42 or not record.ok or toJson(record) != """{"id":42,"ok":true}""":
     panic "unexpected record"
+  case fromJson("\"@news\"", Recipient)
+  of Channel(name):
+    if name != "@news": panic "unexpected recipient"
+  else: panic "expected Channel"
 except SerdeFailure as failure: panic diagnostic(failure).message
+echo "installed sersir_json OK"

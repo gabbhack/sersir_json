@@ -5,7 +5,7 @@ import sersir
 
 var unknownKeys {.threadvar.}: seq[string]
 var calls {.threadvar.}: int
-proc report(model, key: string) = unknownKeys.add model & "." & key
+proc report(key: string) = unknownKeys.add key
 proc isZero(i: int): bool =
   inc calls
   result = i == 0
@@ -13,48 +13,61 @@ func defaultFor[T: HasDefault](): T =
   when T is int: result = 42
   else: result = default(T)
 
-proc writeShift[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc readShift[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
-
 type Offset = object
-proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeShift(v, s)
-proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
+proc serialize*[S: Serializer](s: var S; v: int; codec: typedesc[Offset]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; codec: typedesc[Offset]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type
-  Profile* {.serde(renameAll(SnakeCase), skipPrivate, onUnknownKeys(report)).} = object
-    firstName* {.aliases("name", SnakeCase).}: string
+  ProfileOut* {.serialize(renameAll(SnakeCase), skipPrivate).} = object
+    firstName*: string
     id* {.renamed("user-id").}: int
-    quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
+    quota* {.skipSerializeIf(isZero).}: int
     memo* {.skipped.}: string
     secret: string
-  Flags {.serde(defaultValue(defaultFor[int]())).} = object
+  ProfileIn* {.deserialize(renameAll(SnakeCase), skipPrivate, onUnknownKeys(report)).} = object
+    firstName* {.aliases("name", SnakeCase).}: string
+    id* {.renamed("user-id").}: int
+    quota* {.defaultValue: 3.}: int
+    memo* {.skipped.}: string
+    secret: string
+  FlagsIn {.deserialize(defaultWith(defaultFor[int])).} = object
     writeOnly {.skipDeserializing.}: int
-    readOnly {.skipSerializing.}: int
-    oldName {.renameSerialize("new"), renameDeserialize("old").}: int
+    readOnly: int
+    oldName {.renameDeserialize("old").}: int
     note {.defaultValue.}: int
+  FlagsOut {.serialize.} = object
+    writeOnly: int
+    readOnly {.skipSerializing.}: int
+    oldName {.renameSerialize("new").}: int
+    note: int
   Event {.serde.} = object
-    stamp {.deserWith(Offset).}: int
-    delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
+    stamp {.with(Offset).}: int
+    delta {.with(Offset).}: int
     `type`: string
   Answer {.serde.} = object
     case success {.untagged.}: bool
     of true: value: int
     of false: error: string
-let u = Profile(firstName: "Ada", id: 2, memo: "hidden", secret: "private")
+let u = ProfileOut(firstName: "Ada", id: 2, memo: "hidden", secret: "private")
 let text = must(toJson(u))
 assert text == """{"first_name":"Ada","user-id":2}""", "skip"
 assert calls == 1
-let back = must(fromJson("""{"name":"Ada","nested":[null,{"data":[1,2.0]}],"user-id":2,"memo":true}""", Profile))
+let back = must(fromJson("""{"name":"Ada","nested":[null,{"data":[1,2.0]}],"user-id":2,"memo":true}""", ProfileIn))
 let profile = back
 assert profile.firstName == "Ada" and profile.id == 2 and profile.quota == 3
 assert profile.secret == "" and profile.memo == ""
-assert unknownKeys == @["Profile.nested"]
-assert must(toJson(profile)) == """{"first_name":"Ada","user-id":2,"quota":3}"""
+assert unknownKeys == @["nested"]
+let profileOut = ProfileOut(firstName: profile.firstName, id: profile.id, quota: profile.quota,
+    memo: profile.memo, secret: profile.secret)
+assert must(toJson(profileOut)) == """{"first_name":"Ada","user-id":2,"quota":3}"""
 assert calls == 2
-let repeated = rejected(fromJson("""{"name":"a","first_name":"b"}""", Profile))
+let repeated = rejected(fromJson("""{"name":"a","first_name":"b"}""", ProfileIn))
 assert repeated.kind == duplicateField and repeated.path == "/first_name"
-let flags = must(fromJson("""{"old":4,"readOnly":7,"writeOnly":[false]}""", Flags))
-assert must(toJson(flags)) == """{"writeOnly":42,"new":4,"note":0}"""
+let flags = must(fromJson("""{"old":4,"readOnly":7,"writeOnly":[false]}""", FlagsIn))
+let flagsOut = FlagsOut(writeOnly: flags.writeOnly, readOnly: flags.readOnly,
+    oldName: flags.oldName, note: flags.note)
+assert must(toJson(flagsOut)) == """{"writeOnly":42,"new":4,"note":0}"""
 let e = Event(stamp: 1, delta: 3, `type`: "ok")
 let eventText = """{"stamp":2,"delta":4,"type":"ok"}"""
 assert must(toJson(e)) == eventText
@@ -73,18 +86,27 @@ let nestedJson = """{"two":{"three":{"four":{"five":{"six":{"seven":{}}}}}}}"""
 let deep = must(fromJson(nestedJson, One))
 assert must(toJson(deep)) == nestedJson
 
-proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
-proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
+type NoteCodec = object
+proc serialize[S: Serializer](s: var S; v: Opt[string]; c: typedesc[NoteCodec]) {.raises: SerdeFailure.} = serialize(s, v)
+proc deserialize[D: Deserializer](d: var D; t: typedesc[Opt[string]]; c: typedesc[NoteCodec]): Opt[
+    string] {.raises: SerdeFailure.} =
+  deserialize(d, Opt[string])
 
 type
-  Redacted {.serde(skipPrivateSerializing).} = object
+  RedactedIn {.deserialize.} = object
     title*: string
     private: int
-  PublicInput {.serde(skipPrivateDeserializing).} = object
+  RedactedOut {.serialize(skipPrivateSerializing).} = object
+    title*: string
+    private: int
+  PublicInput {.deserialize(skipPrivateDeserializing).} = object
+    title*: string
+    private: int
+  PublicOutput {.serialize.} = object
     title*: string
     private: int
   Notes {.serde.} = object
-    note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
+    note {.with(NoteCodec).}: Opt[string]
     more: seq[Opt[string]]
   Flag {.serde.} = object
     case hasValue {.untagged.}: bool
@@ -102,12 +124,12 @@ type
     testUpper {.renamed(UpperSnakeCase).}: int
     literal {.renamed("a\"b/c").}: int
 let priv = """{"title":"A","private":7}"""
-let redacted = must(fromJson(priv, Redacted))
+let redacted = must(fromJson(priv, RedactedIn))
 assert redacted.private == 7
-assert must(toJson(redacted)) == """{"title":"A"}"""
+assert must(toJson(RedactedOut(title: redacted.title, private: redacted.private))) == """{"title":"A"}"""
 let public = must(fromJson(priv, PublicInput))
 assert public.title == "A" and public.private == 0
-assert must(toJson(public)) == """{"title":"A","private":0}"""
+assert must(toJson(PublicOutput(title: public.title, private: public.private))) == """{"title":"A","private":0}"""
 let notes = """{"note":"memo","more":["text",null]}"""
 assert must(toJson(must(fromJson(notes, Notes)))) == notes
 let flag = must(fromJson("{}", Flag))
@@ -116,11 +138,13 @@ let names = """{"testCamel":0,"FIRST-NAME":0,"test-kebab":0,"TestPascal":0,"test
 assert must(toJson(default(Names))) == names
 discard must(fromJson(names, Names))
 
-proc strict(model: static[string]; field: string) {.raises: SerdeFailure.} =
-  reject(unknownField, model & ": unknown field " & field)
-proc readNumber[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
-type Entry {.serde(onUnknownKeys(strict)).} = object
-  number {.deserializeWith(readNumber).}: int
+proc strict(field: string) {.raises: SerdeFailure.} =
+  reject(unknownField, "unknown field " & field)
+type NumberCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[NumberCodec]): int {.raises: SerdeFailure.} =
+  deserialize(d, int)
+type Entry {.deserialize(onUnknownKeys(strict)).} = object
+  number {.with(NumberCodec).}: int
 let forward = must(fromJson("""{"future":[1,{"k":null}],"title":"kept"}""", PublicInput))
 assert forward.title == "kept"
 let unexpected = rejected(fromJson("""{"new/key":true}""", Entry))

@@ -4,21 +4,19 @@ import sersir, sersir_json, sersir_json/io
 import sersir/keys
 import measure
 
-func zero(x: int): bool = x == 0
-
 type
   Tiny {.serde.} = object
     id: int
     ok: bool
-  Identity = object
+  Identity {.flattenable.} = object
     accountId {.aliases("old/~id").}: int
     label {.renamed("user\"name").}: string
   Profile {.serde.} = object
-    hidden {.skipSerializeIf(zero), defaultValue: 0.}: int
+    hidden {.defaultValue: 0.}: int
     person {.flatten.}: Identity
     hits, age, month, day, score, quota: int
     enabled: bool
-    note {.skipDeserializing.}: string
+    note {.skipped.}: string
   Wide {.serde.} = object
     field00, field01, field02, field03, field04, field05, field06, field07: int
     field08, field09, field10, field11, field12, field13, field14, field15: int
@@ -54,8 +52,8 @@ operation(readLarge, fromJson(wire, Large)[1023].hidden)
 operation(writeLarge, (toJsonInto(output, large); output.len))
 
 proc run() {.raises: SerdeFailure.} =
-  when not declared(plannedIndex):
-    panic "The records benchmark requires Sersir with plannedIndex"
+  when not declared(matchKey):
+    panic "The records benchmark requires Sersir with matchKey"
   tiny = Tiny(id: 42, ok: true)
   wire = toJson(tiny)
   if wire != """{"id":42,"ok":true}""" or readTiny() != 42 or writeTiny() != wire.len or output != wire:
@@ -64,7 +62,7 @@ proc run() {.raises: SerdeFailure.} =
   measure("tiny/write", 30000, writeTiny, noAlloc = true)
   wire = """{ "ok" : true, "\u0069d":42 }"""
   if readTiny() != 42: panic "escaped fixture"
-  measure("tiny/escaped", 20000, readTiny)
+  measure("tiny/escaped", 20000, readTiny, noAlloc = not defined(sersirJsonOwnedKeys))
   wire = "{" & repeat("\"this-is-an-unknown-key-longer-than-inline-storage\":[1],", 8) & "\"id\":42,\"ok\":true}"
   if readTiny() != 42 or streamTiny() != 42: panic "miss fixture"
   measure("tiny/misses", 3000, readTiny, noAlloc = not defined(sersirJsonOwnedKeys))

@@ -14,31 +14,42 @@ type
     proc addFloat(b: var Self; x: float32) {.raises: SerdeFailure.}
     proc addFloat(b: var Self; x: float64) {.raises: SerdeFailure.}
 
+  WriteState = enum wantValue, pendingSome, wroteValue
   JsonWriter*[B] = object
     # Evaluate the source before the buffer in the two-argument constructor.
     case bound: bool
     of true: input: openArray[char]
     else: discard
     buf*: B
-    pendingSome: bool
+    state: WriteState
+    depth: int
 
 proc `=copy`[B](dest: var JsonWriter[B]; src: JsonWriter[B]) {.error.}
 
+func startValue[B](s: var JsonWriter[B]) {.inline, raises: SerdeFailure.} =
+  if s.state == wroteValue: reject(invalidValue, "unexpected second JSON value")
+  s.state = wroteValue
+
+func finishItem[B](s: var JsonWriter[B]; last: bool) {.inline, raises: SerdeFailure.} =
+  if s.depth <= 0 or s.state != wroteValue: reject(invalidValue, "incomplete JSON item")
+  if last: dec s.depth
+  else: s.state = wantValue
+
 proc writeBool*[B: JsonBuffer](s: var JsonWriter[B]; x: bool) {.raises: SerdeFailure.} =
-  s.pendingSome = false
+  s.startValue()
   s.buf.add(if x: "true" else: "false")
 
 proc writeInt*[B: IntegerBuffer[int64]](s: var JsonWriter[B]; x: int64) {.raises: SerdeFailure.} =
-  s.pendingSome = false
+  s.startValue()
   s.buf.addInt x
 
 proc writeUInt*[B: IntegerBuffer[uint64]](s: var JsonWriter[B]; x: uint64) {.raises: SerdeFailure.} =
-  s.pendingSome = false
+  s.startValue()
   s.buf.addInt x
 
 proc writeFloat*[B: FloatBuffer; F: SomeFloat](s: var JsonWriter[B]; x: F) {.raises: SerdeFailure.} =
   if not (float64(x) > NegInf and float64(x) < Inf): reject(invalidValue, "non-finite float")
-  s.pendingSome = false
+  s.startValue()
   when F is float32: s.buf.addFloat float32(x)
   else: s.buf.addFloat float64(x)
 
@@ -149,7 +160,8 @@ proc appendQuoted[B: JsonBuffer](buf: var B; text: openArray[char]; first: int; 
 proc quoted[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]; comma, colon: bool) {.raises: SerdeFailure.} =
   var nonAscii = false
   let first = scanRun(text, 0, nonAscii)
-  s.pendingSome = false
+  if colon: s.finishItem(last = false)
+  else: s.startValue()
   appendQuoted(s.buf, text, first, comma, colon, nonAscii)
 
 proc writeChars*[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]) {.raises: SerdeFailure.} =
@@ -167,12 +179,13 @@ proc serialize*[B: JsonBuffer](s: var JsonWriter[B]; part: TextSpan) {.raises: S
 
 proc writePlainText*[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]) {.raises: SerdeFailure.} =
   ## Optional fast path for validated, unescaped TextView bytes.
-  s.pendingSome = false
+  s.startValue()
   appendQuoted(s.buf, text, text.len, false, false)
 
 proc writePresence*[B: JsonBuffer](s: var JsonWriter[B]; present: bool) {.raises: SerdeFailure.} =
-  if present: s.pendingSome = true
-  elif s.pendingSome: reject(unsupportedValue, "some(none) is ambiguous in JSON")
+  if not present and s.state == pendingSome: reject(unsupportedValue, "some(none) is ambiguous in JSON")
+  s.startValue()
+  if present: s.state = pendingSome
   else: s.buf.add "null"
 
 func reserveRoot(buf: var string; count, perItem: int) {.inline, requires: perItem > 0.} =
@@ -182,16 +195,21 @@ func reserveRoot(buf: var string; count, perItem: int) {.inline, requires: perIt
     buf = newStringOfCap(min(count, 4096 div perItem) * perItem)
 
 proc beginSeq*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
-  s.pendingSome = false
+  s.startValue()
+  inc s.depth
   when B is string:
     if count >= 8: reserveRoot(string(s.buf), count, 8)
   s.buf.add '['
 proc writeElement*[B: JsonBuffer](s: var JsonWriter[B]; index: ElementPosition) {.raises: SerdeFailure.} =
+  s.finishItem(last = false)
   if int(index) != 0: s.buf.add ','
-proc endSeq*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add ']'
+proc endSeq*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} =
+  s.finishItem(last = true)
+  s.buf.add ']'
 
 proc beginRecord*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
-  s.pendingSome = false
+  s.startValue()
+  inc s.depth
   when B is string:
     if count >= 3: reserveRoot(string(s.buf), count, 32)
   s.buf.add '{'
@@ -203,7 +221,7 @@ template keyLiteral(name: static[string]; witness: typed): string {.plugin: "key
 proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragment: string) {.inline,
     raises: SerdeFailure.} =
   if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
-  s.pendingSome = false
+  s.finishItem(last = false)
   let first = ord(int(index) == 0)
   let key = fragment.toOpenArray(first, fragment.high)
   when B is string:
@@ -216,8 +234,10 @@ template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPos
   ## Prequote a schema literal, omitting the comma only at runtime index zero.
   appendKey(s, index, keyLiteral(name, (B, )))
 
-proc endRecord*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} = s.buf.add '}'
-func namedFields*[B](s: JsonWriter[B]) = discard
+proc endRecord*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} =
+  s.finishItem(last = true)
+  s.buf.add '}'
+func recordMode*[B](s: JsonWriter[B]): NamedLayout = NamedLayout()
 
 func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
 
@@ -226,7 +246,13 @@ func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: b
 template writer*[B](source: openArray[char]; output: B): JsonWriter[B] =
   JsonWriter[B](bound: true, input: source, buf: output)
 
-func finishWrite*(s: var JsonWriter[string]): string = move(s.buf)
+func finishValue*[B](s: var JsonWriter[B]) {.inline, raises: SerdeFailure.} =
+  if s.depth != 0 or s.state != wroteValue: reject(invalidValue, "expected a complete JSON value")
+  s.state = wantValue
+
+func finishWrite*(s: var JsonWriter[string]): string {.raises: SerdeFailure.} =
+  s.finishValue()
+  result = move(s.buf)
 
 proc toJson*[T: Serializable[JsonWriter[string]]](value: T): string {.raises: SerdeFailure.} =
   ## Encode one owned JSON document. Text must be UTF-8.
