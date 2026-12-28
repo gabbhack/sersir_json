@@ -14,7 +14,7 @@
 
 ## Install
 
-Start a JSON project in an empty directory with [Nimony and Pnak](https://github.com/gabbhack/sersir/blob/9abf147d161c459f8d4909c028f3af64e46a09c5/docs/compiler.md).
+Start a JSON project in an empty directory with [Nimony and Pnak](https://github.com/gabbhack/sersir/blob/165ce2269faf6ff64f638c883286b3c438e4df56/docs/compiler.md).
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
@@ -53,6 +53,6 @@ Output: `{"temperature_2m":18.5}`
 
 - [Read nested records](docs/models.md) · [Read dynamic keys](docs/recipes.md) · [Choose a string lifetime](docs/guide.md#choose-a-string-lifetime)
 - [Process a stream](docs/architecture.md) · [Set decode limits](docs/architecture.md#limit-a-json-stream) · [Reuse output buffers](docs/performance.md)
-- [Write a codec](https://github.com/gabbhack/sersir/blob/9abf147d161c459f8d4909c028f3af64e46a09c5/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
+- [Write a codec](https://github.com/gabbhack/sersir/blob/165ce2269faf6ff64f638c883286b3c438e4df56/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Protocol 4](sersir_json.nimble) · [MIT](LICENSE)

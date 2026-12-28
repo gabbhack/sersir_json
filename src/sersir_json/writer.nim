@@ -271,7 +271,7 @@ func reuse(s: var JsonWriter[string]; output: var string) =
   swap(s.buf, output)
 
 proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value: T) {.raises: SerdeFailure.} =
-  ## Replace a separate output buffer. A failed write leaves it empty.
+  ## Overwrite a separate string with compact JSON. On failure the string is empty.
   var s = writer("")
   s.reuse(output)
   serialize(s, value)
@@ -279,7 +279,7 @@ proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value:
 
 proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; doc: Borrowed[T, char])
     {.raises: SerdeFailure.} =
-  ## Resolve spans in the document and reuse a separate output buffer.
+  ## Resolve `TextSpan` fields against `doc.source` while writing to a separate string.
   var s = writer(doc.source, "")
   s.reuse(output)
   serialize(s, doc.value)
