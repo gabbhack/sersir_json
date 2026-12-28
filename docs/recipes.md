@@ -67,7 +67,7 @@ except SerdeFailure as failure: panic diagnostic(failure).message
 
 ## Project a record
 
-The [core generator](https://github.com/gabbhack/sersir/blob/6b1db1d52961f87d4263f279b19a931cc18e9d8e/docs/annotations.md#transparent-wrappers-and-flat-records)
+The [core generator](https://github.com/gabbhack/sersir/blob/a35fe821367b33aca4d4cde7f58b15755c244497/docs/annotations.md#transparent-wrappers-and-flat-records)
 exposes `id` directly. Neither `header` nor `value` adds a key, path
 segment or level of nesting. Borrowed fields still point into the input.
 

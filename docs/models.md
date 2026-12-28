@@ -33,7 +33,7 @@ except SerdeFailure as e: panic diagnostic(e).message
 
 The default native sum uses exactly one external tag. Unrecognized or additional tags
 fail, even when the payload permits unknown fields. Empty constructors use
-an empty object. Use [an internal, adjacent or untagged layout](https://github.com/gabbhack/sersir/blob/6b1db1d52961f87d4263f279b19a931cc18e9d8e/docs/models.md#choose-a-named-sum-layout)
+an empty object. Use [an internal, adjacent or untagged layout](https://github.com/gabbhack/sersir/blob/a35fe821367b33aca4d4cde7f58b15755c244497/docs/models.md#choose-a-named-sum-layout)
 for a different wire schema. Internal and adjacent tags must come first.
 Ordinary `case kind: ...` objects keep the tag in the object;
 the tag can follow its payload. `untagged` infers the branch from keys.
