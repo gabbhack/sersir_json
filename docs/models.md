@@ -30,13 +30,9 @@ except SerdeFailure as failure:
 
 Output: `Ship order 731 to Portland`
 
-Put `denyUnknownFields` on `Address` to reject extra address keys, or
-`onUnknownKeys(report)` to observe them. Each record controls its own
-policy. The path for a missing city is `/shipTo/city`.
-
-When splitting the program into modules, import `sersir` with the model
-declarations. Import `sersir` and `sersir_json` where you read or write.
-Use `{.serde.}` for both directions or `{.serialize.}` for output only.
+A missing city gives `missingField` at `/shipTo/city`. To reject `country`,
+set [`denyUnknownFields`](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/annotations.md#unknown-keys)
+on `Address`. Setting it on `Order` only checks the top-level keys.
 
 ## Handle a delivery update
 
@@ -67,18 +63,6 @@ except SerdeFailure as failure:
 
 Output: `Track PK731`
 
-The default layout accepts exactly one constructor key. Unknown,
-repeated or extra tags fail. Even `Pending()` carries an empty object,
-`{"Pending":{}}`.
-
-| JSON shape | Model option |
-|---|---|
-| `{"Shipped":{"tracking":"PK731"}}` | Default external tag |
-| `{"state":"Shipped","tracking":"PK731"}` | `tag("state")` |
-| `{"state":"Shipped","data":{"tracking":"PK731"}}` | `tag("state"), content("data")` |
-| `{"tracking":"PK731"}` | `untagged` with distinct branch keys |
-
-Internal and adjacent tags must come first. Use an ordinary
-`case kind: K` selector if the tag can arrive after the payload.
-See [named layouts](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/models.md#choose-a-named-sum-layout)
-for the full rules.
+For a pending shipment, try `{"Pending":{}}`. If the service puts
+`"state":"Shipped"` beside `tracking`, choose a [named layout](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/models.md#choose-a-named-sum-layout)
+that matches the order of the fields.

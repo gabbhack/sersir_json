@@ -1,107 +1,48 @@
 # JSON recipes
 
-Save one example as `example.nim` in a [project with Sersir JSON](../README.md#install).
-Run `nimony c -r example.nim` or `nimony n -r example.nim`.
+## Read dynamic keys
 
-## Handle missing fields
-
-An order line without a quantity means one item. Leave out an absent
-coupon when writing the order.
+An inventory service uses product codes as keys. Import `sersir/maps`
+to decode the whole object without declaring a field for each product.
 
 ```nim
-import sersir, sersir_json
-import std/[opt, syncio]
+import std/[syncio, tables]
+import sersir, sersir/maps, sersir_json
 
-type Line {.serde.} = object
-  sku: string
-  quantity {.defaultValue: 1.}: int
-  coupon {.omitNone.}: Opt[string]
-
-let input = """{"sku":"lamp"}"""
+let input = """{"L-42":7,"B-12":3}"""
 try:
-  let line = fromJson(input, Line)
-  echo toJson(line)
+  let stock = fromJson(input, Table[string, int])
+  echo stock.getOrDefault("L-42")
 except SerdeFailure as failure:
-  echo diagnostic(failure).message
+  let error = diagnostic(failure)
+  echo error.kind, " at ", error.path
 ```
 
-Output: `{"sku":"lamp","quantity":1}`
+Output: `7`
 
-A default applies only to a missing field. An ordinary `Opt[string]`
-requires its key and accepts `null`. Use `omitNone` when a missing key
-should also mean `none`.
+Change `B-12` to `L-42` to get `duplicateField at /L-42`.
+When writing a table, the order of the keys can vary.
 
-## Read owned and borrowed fields
+## Check a status string
 
-Borrow the product code from the input. Store the decoded product name
-as a string because it may contain escapes.
-
-```nim
-import sersir, sersir_json
-import std/[assertions, syncio]
-
-type Product[T] {.serde.} = object
-  sku: T
-  name: string
-
-let input = """{"sku":"L-42","name":"Desk\u0020lamp"}"""
-try:
-  let doc = fromJsonBorrowed(input, Product[TextSpan])
-  assert doc[doc.value.sku] == "L-42"
-  echo toJson(doc)
-except SerdeFailure as failure:
-  echo diagnostic(failure).message
-```
-
-Output: `{"sku":"L-42","name":"Desk lamp"}`
-
-Pass the whole borrowed document to the writer. Use
-`fromJson(input, Product[string])` to keep both fields independently.
-See [string lifetimes](guide.md#choose-a-string-lifetime).
-
-## Project a record
-
-Keep an invoice ID in a shared header while reading and writing a flat
-JSON object. `flatten` exposes the header fields and `transparent` unwraps
-the ID.
+A job endpoint replies with a single JSON string. Compare its text
+directly with the expected status while the input is still in scope.
 
 ```nim
-import sersir, sersir_json
 import std/syncio
+import sersir, sersir_json
 
-type
-  InvoiceId {.serde(transparent).} = object
-    value: int
-  Header {.serde(flattenable).} = object
-    id: InvoiceId
-  Invoice {.serde.} = object
-    header {.flatten.}: Header
-    paid: bool
-
-let input = """{"id":731,"paid":false}"""
+let reply = "\"ready\""
 try:
-  var invoice = fromJson(input, Invoice)
-  invoice.paid = true
-  echo toJson(invoice)
+  let status = borrowJsonString(reply)
+  if status == "ready":
+    echo "Download the report"
 except SerdeFailure as failure:
-  echo diagnostic(failure).message
+  echo diagnostic(failure).kind
 ```
 
-Output: `{"id":731,"paid":true}`
+Output: `Download the report`
 
-A bad ID has the path `/id`. See the [rules for wrappers and flat records](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/annotations.md#transparent-wrappers-and-flat-records).
-
-## Reuse output storage
-
-[Write successive messages](performance.md) into a separate string with
-`toJsonInto(output, value)`. Consume each message before the next write.
-
-## Bound untrusted input
-
-Pass `limits = policy` to a reader. [Set limits](architecture.md#decode-limits)
-for the whole document, including fields your model skips.
-
-## Read and write a stream
-
-[Process an array](architecture.md) one item at a time with
-`readJsonArray` and `writeJsonArray` from `sersir_json/io`.
+Keep `reply` alive and unchanged while using the slice. An escape such
+as `\u0072` requires decoding, so `borrowJsonString` reports
+`unsupportedValue`. Use `fromJson(reply, string)` to accept escapes.

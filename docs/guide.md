@@ -24,82 +24,46 @@ Output: `{"orderId":731,"status":"paid"}`
 
 <!-- cover -->
 
-## Read and write a record
+## Read an order
 
-Save the example above as `example.nim`. With [Nimony and Pnak](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/compiler.md)
-installed, run these commands in a new directory for the 1.0 release candidate.
+[Install Sersir JSON](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/start.md#install)
+and run the checkout example above. Replace `id` with `orderId`.
+Both spellings read into the same field. Send them together and the
+second key gives `duplicateField`. [Check the round trip](../examples/reading.nim).
 
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
-pnak fetch
-nimony c -r example.nim
-```
-
-Once 1.0 reaches `main`, omit `#release/1.0-work`. See [installation](../README.md#install)
-for an existing project.
-
-A checkout service renamed `id` to `orderId`. The `aliases` annotation
-accepts either key. Writing the model always uses `orderId`.
-
-Change `id` to `orderId` and the output stays the same. Send both keys
-and the second gives `duplicateField`. The [order example](../examples/reading.nim)
-also checks the result by reading it back.
-
-| Task | Call |
+| Task | Use |
 |---|---|
-| Read one complete document | `fromJson(input, Order)` |
-| Return compact UTF-8 JSON | `toJson(order)` |
-| Replace a separate output buffer | [`toJsonInto(output, order)`](performance.md) |
-| Read an array of records | `fromJson(input, seq[Order])` |
-| Read a record with nested objects | [Declare a type for each object](models.md) |
-
-Unknown fields are validated and skipped by default. Choose
-`denyUnknownFields` to reject them. Comments, trailing commas, extra
-input, invalid Unicode, integer overflow and non-finite floats fail.
+| Read a batch | `fromJson(input, seq[Order])` |
+| Read an address inside an order | [Nested models](models.md) |
+| Supply a missing field | [Defaults and optional keys](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/annotations.md#presence-and-visibility) |
+| Track unexpected keys | [Unknown key policies](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/annotations.md#unknown-keys) |
+| Process a large array one order at a time | [Blocking streams](architecture.md) |
+| Bound input or diagnose an error | [Stream limits](architecture.md#limit-a-json-stream) and [error paths](../examples/README.md) |
+| Write one order per line | [Reuse an output string](performance.md) |
 
 ## Choose a string lifetime
 
 | Need | Use |
 |---|---|
-| Keep a string independently | `fromJson` with `string` |
-| Share plain text and decode escapes | `fromJsonView` with `TextView` |
-| Read a field while the input is available | `fromJsonBorrowed` with `TextSpan` |
-| Inspect one plain JSON string | `borrowJsonString(input)` returns a read-only slice |
-
-A `TextView` can retain the complete input. `view.chars` borrows its text.
-Use `$view` for a standalone string. Escaped text gets separate storage
-unless `copyEscapes = false` rejects it.
-
-Borrowed documents are experimental. Keep the document by value and the
-input alive and unchanged. Resolve a span through its original document,
-as in `doc[doc.value.sku]`. Escapes in a span field fail. Pass the whole
-document to the writer. Avoid storing raw slices in a `seq` or `ref`.
-See [strings.nim](../examples/strings.nim) for both representations.
-
-## Process a stream
-
-Import `sersir_json/io` for blocking streams. Use `readJson` and
-`writeJson` for a complete document, or [process an array one item at a
-time](architecture.md) with `readJsonArray` and `writeJsonArray`.
-
-## Decode limits and diagnostics
-
-Catch `SerdeFailure` around a message. Use `diagnostic(failure).kind` for
-control flow, `path` to locate the value and `message` to explain the
-failure. Set [decode limits](architecture.md#decode-limits) on all inputs
-you receive from other systems.
+| Store independently | `fromJson` with `string` |
+| Share plain text and decode escapes | [`fromJsonView` with `TextView`](performance.md#keep-a-view-of-plain-text) |
+| Refer to input by offset | [`fromJsonBorrowed` with `TextSpan`](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/ownership.md#borrow-a-document) |
+| Inspect one plain string | [`borrowJsonString(input)`](recipes.md#check-a-status-string) |
 
 ## JSON representations
 
 | Model | JSON |
 |---|---|
 | Tuple or `seq[byte]` | Array, with integers for bytes |
-| `Table[string, T]` | Object with unspecified output order. Import `sersir/maps`. |
+| `Table[string, T]` | [Object with dynamic keys](recipes.md#read-dynamic-keys) |
 | Enum | Declared string or exact member name |
-| `Opt[T]` | Value or `null`. Writing `some(none)` fails because it would lose the outer option. |
+| `Opt[T]` | Value or `null`. See [nested options](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/annotations.md#presence-and-visibility). |
 | Native sum | One [constructor key and its payload](models.md) by default |
 
-A [custom codec](https://github.com/gabbhack/sersir/blob/66d8889b1f894bfc6b1b4cf3a4d27782850db401/docs/codecs.md)
+The parser rejects comments, trailing commas, extra input, invalid Unicode,
+integer overflow and non-finite floats.
+
+A [custom codec](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/codecs.md)
 must emit exactly one complete value per call. An empty value, a second
 value, a missing child after `writePresence(true)` or an open container
 gives `invalidValue`.
