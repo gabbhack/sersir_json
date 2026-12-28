@@ -1,5 +1,5 @@
 ## The simdjson twitter.json fixture, not the differently rounded Serde copy.
-## See docs/performance.md for the pinned download and verification steps.
+## See bench/performance.md for the pinned download and verification steps.
 import std/[cmdline, opt, syncio]
 import sersir, sersir_json
 import measure

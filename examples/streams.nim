@@ -1,23 +1,29 @@
+import sersir, sersir_json/io
 import std/[assertions, streams, syncio]
-import sersir_json, sersir_json/io
 
-# A producer supplies one array element per call.
-proc nextChannel(channel: var int): int {.raises: SerdeFailure.} =
-  inc channel
-  result = channel
+type ShippingLabel {.serde.} = object
+  orderId: int
 
-proc addChannel(total: var int; channel: sink int) {.raises: SerdeFailure.} =
-  total += channel
+proc nextLabel(orderId: var int): ShippingLabel {.raises: SerdeFailure.} =
+  result = ShippingLabel(orderId: orderId)
+  inc orderId
+
+proc remember(lastId: var int; label: sink ShippingLabel) {.raises: SerdeFailure.} =
+  lastId = label.orderId
 
 let output = newStringStream()
-var channel = 6
-var total = 0
+var nextId = 731
+var lastId = 0
+
 try:
-  let bytes = writeJsonArray(output, 3, channel, nextChannel)
-  assert output.data == "[7,8,9]" and bytes == output.data.len
-  let input = newStringStream(output.data)
-  let count = readJsonArray(input, int, total, addChannel)
-  assert count == 3 and total == 24
-  echo output.data, " took ", bytes, " bytes, sum = ", total
+  let sent = writeJsonArray(output, 3, nextId, nextLabel)
+  assert sent == output.data.len
+  assert output.data == """[{"orderId":731},{"orderId":732},{"orderId":733}]"""
+
+  let stream = newStringStream(output.data)
+  let count = readJsonArray(stream, ShippingLabel, lastId, remember)
+  assert count == 3 and lastId == 733
+  echo output.data
 except SerdeFailure as failure:
-  panic diagnostic(failure).message
+  let e = diagnostic(failure)
+  echo e.kind, " at ", e.path, " ", e.message

@@ -1,23 +1,24 @@
-import std/[assertions, syncio]
 import sersir, sersir_json
+import std/[assertions, syncio]
 
-type Report[Id, Label] {.serde.} = object
-  device: Id
-  label: Label
+type Product[Code, Name] {.serde.} = object
+  sku: Code
+  name: Name
 
-let input = """{"device":"outdoor-station-23","label":"20\u00b0C"}"""
+let input = """{"sku":"L-42","name":"Desk\u0020lamp"}"""
 try:
-  # A view can share plain text and own the decoded bytes of an escaped label.
-  let report = fromJsonView(input, Report[TextView, TextView])
-  assert report.device.sharesInput
-  assert not report.label.sharesInput and $report.label == "20°C"
+  # A plain view shares the input. The escaped name needs decoded storage.
+  let product = fromJsonView(input, Product[TextView, TextView])
+  assert product.sku.sharesInput
+  assert not product.name.sharesInput and $product.name == "Desk lamp"
 
-  # A span needs plain text. Keep the label owned and borrow only the ID.
-  let doc = fromJsonBorrowed(input, Report[TextSpan, string])
-  assert doc[doc.value.device] == "outdoor-station-23"
-  assert doc.value.label == "20°C"
-  let wire = toJson(doc)
-  assert wire == toJson(report)
-  echo wire
+  # Borrow only the plain product code and own the decoded name.
+  let doc = fromJsonBorrowed(input, Product[TextSpan, string])
+  assert doc[doc.value.sku] == "L-42"
+  assert doc.value.name == "Desk lamp"
+  let json = toJson(doc)
+  assert json == toJson(product)
+  echo json
 except SerdeFailure as failure:
-  panic diagnostic(failure).message
+  let e = diagnostic(failure)
+  echo e.kind, " at ", e.path, " ", e.message

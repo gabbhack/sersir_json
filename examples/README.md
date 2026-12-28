@@ -1,20 +1,21 @@
 # JSON examples
 
-Run from the `sersir_json` repository root with Nimony 0.6.5 and the
-Sersir core checked out at `../sersir`.
+[Install Sersir JSON](../README.md#install) in a project and copy any
+one program into it. Each file runs independently.
 
 ```sh
-nimony c -r --path:src --path:../sersir/src examples/reading.nim
+nimony c -r reading.nim
+nimony n -r reading.nim
 ```
 
-Each file runs independently. Replace `reading.nim` with any file below.
-Use `n` in place of `c` for the native backend.
+Use `c` for the C backend or `n` for native code. Replace `reading.nim`
+with the file you want to run.
 
-| Example | What it shows |
-| --- | --- |
-| [reading.nim](reading.nim) | Accept the legacy key `sensor` and emit `channel`. |
-| [strings.nim](strings.nim) | Read an escaped label alongside a plain device ID using views or spans. |
-| [streams.nim](streams.nim) | Produce an array and sum its elements with blocking stream callbacks. |
-| [diagnostics.nim](diagnostics.nim) | Find `/1/label` when decoded UTF-8 exceeds the string limit. |
+| Program | Task |
+|---|---|
+| [reading.nim](reading.nim) | Accept an order's old `id` key and emit `orderId`. |
+| [strings.nim](strings.nim) | Borrow a product code and decode escapes in the product name. |
+| [streams.nim](streams.nim) | Produce and receive a batch of shipping labels one at a time. |
+| [diagnostics.nim](diagnostics.nim) | Locate a label that exceeds its decoded string limit at `/1/label`. |
 
-[JSON guide](../docs/guide.md) · [Package overview](../README.md)
+[JSON guide](../docs/guide.md) · [Recipes](../docs/recipes.md) · [Streams and limits](../docs/architecture.md)

@@ -1,96 +1,107 @@
 # JSON recipes
 
-Each block is a complete program. After [installing the adapter](../README.md#install),
-save one as `example.nim` and run `nimony c -r example.nim`.
+Save one example as `example.nim` in a [project with Sersir JSON](../README.md#install).
+Run `nimony c -r example.nim` or `nimony n -r example.nim`.
+
+## Handle missing fields
+
+An order line without a quantity means one item. Leave out an absent
+coupon when writing the order.
+
+```nim
+import sersir, sersir_json
+import std/[opt, syncio]
+
+type Line {.serde.} = object
+  sku: string
+  quantity {.defaultValue: 1.}: int
+  coupon {.omitNone.}: Opt[string]
+
+let input = """{"sku":"lamp"}"""
+try:
+  let line = fromJson(input, Line)
+  echo toJson(line)
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `{"sku":"lamp","quantity":1}`
+
+A default applies only to a missing field. An ordinary `Opt[string]`
+requires its key and accepts `null`. Use `omitNone` when a missing key
+should also mean `none`.
 
 ## Read owned and borrowed fields
 
-The same generic model accepts the alias `name`, defaults a missing count
-and writes `first_name` in both modes.
+Borrow the product code from the input. Store the decoded product name
+as a string because it may contain escapes.
 
 ```nim
-import std/assertions
-import sersir
-import sersir_json
+import sersir, sersir_json
+import std/[assertions, syncio]
 
-type User[T] {.serde(renameAll(SnakeCase)).} = object
-  firstName {.aliases("name").}: T
-  visits {.defaultValue.}: uint32
-let input = """{"name":"Ada"}"""
+type Product[T] {.serde.} = object
+  sku: T
+  name: string
+
+let input = """{"sku":"L-42","name":"Desk\u0020lamp"}"""
 try:
-  let user = fromJson(input, User[string])
-  assert user.firstName == "Ada" and user.visits == 0
-  let wire = toJson(user)
-  assert wire == """{"first_name":"Ada","visits":0}"""
-
-  let doc = fromJsonBorrowed(input, User[TextSpan])
-  assert doc[doc.value.firstName] == "Ada"
-  assert toJson(doc) == wire
-except SerdeFailure as e: panic diagnostic(e).message
+  let doc = fromJsonBorrowed(input, Product[TextSpan])
+  assert doc[doc.value.sku] == "L-42"
+  echo toJson(doc)
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
 ```
 
-Pass the whole borrowed document to the writer so it can resolve each span.
-See the [guide](guide.md) for lifetimes and restrictions.
+Output: `{"sku":"L-42","name":"Desk lamp"}`
 
-## Reuse output storage
-
-```nim
-import std/assertions
-import sersir_json
-
-var output = newStringOfCap(128)
-try:
-  for n in 1..3:
-    toJsonInto(output, n)
-    assert output == toJson(n)
-except SerdeFailure as failure: panic diagnostic(failure).message
-```
-
-Consume each message before the next write. Keep the output separate from
-the source. A failed write leaves the buffer empty and ready for reuse.
-
-## Bound untrusted input
-
-This policy limits the entire message, including unknown fields.
-
-```nim
-import std/assertions
-import sersir_json
-
-let policy = DecodeLimits(maxDepth: 8, maxItems: 100, maxTotalItems: 500,
-    maxStringBytes: 256, maxInputBytes: 16384)
-try:
-  let names = fromJson("""["Hi"]""", seq[string], limits = policy)
-  assert names == @["Hi"]
-except SerdeFailure as failure: panic diagnostic(failure).message
-```
+Pass the whole borrowed document to the writer. Use
+`fromJson(input, Product[string])` to keep both fields independently.
+See [string lifetimes](guide.md#choose-a-string-lifetime).
 
 ## Project a record
 
-The [core generator](https://github.com/gabbhack/sersir/blob/8f68e8ed0786a5ae5b4a61a0f5d2b7a2e3e1b49f/docs/annotations.md#transparent-wrappers-and-flat-records)
-exposes `id` directly. Neither `header` nor `value` adds a key, path
-segment or level of nesting. Borrowed fields still point into the input.
+Keep an invoice ID in a shared header while reading and writing a flat
+JSON object. `flatten` exposes the header fields and `transparent` unwraps
+the ID.
 
 ```nim
-import sersir, sersir_json, std/assertions
+import sersir, sersir_json
+import std/syncio
+
 type
-  Id {.serde(transparent).} = object
+  InvoiceId {.serde(transparent).} = object
     value: int
   Header {.serde(flattenable).} = object
-    id: Id
-  Row {.serde.} = object
+    id: InvoiceId
+  Invoice {.serde.} = object
     header {.flatten.}: Header
-let row = Row(header: Header(id: Id(value: 7)))
+    paid: bool
+
+let input = """{"id":731,"paid":false}"""
 try:
-  let wire = """{"id":7}"""
-  assert toJson(row) == wire
-  assert fromJson(wire, Row).header.id.value == 7
+  var invoice = fromJson(input, Invoice)
+  invoice.paid = true
+  echo toJson(invoice)
 except SerdeFailure as failure:
-  panic diagnostic(failure).message
+  echo diagnostic(failure).message
 ```
+
+Output: `{"id":731,"paid":true}`
+
+A bad ID has the path `/id`. See the [rules for wrappers and flat records](https://github.com/gabbhack/sersir/blob/96204f2361a50448ca4532f968c076cedda4f55a/docs/annotations.md#transparent-wrappers-and-flat-records).
+
+## Reuse output storage
+
+[Write successive messages](performance.md) into a separate string with
+`toJsonInto(output, value)`. Consume each message before the next write.
+
+## Bound untrusted input
+
+Pass `limits = policy` to a reader. [Set limits](architecture.md#decode-limits)
+for the whole document, including fields your model skips.
 
 ## Read and write a stream
 
-[Stream a sequence](../examples/streams.nim) one item at a time with
-`readJsonArray` and `writeJsonArray`. For a single complete message, use
-`readJson` and `writeJson` from `sersir_json/io`.
+[Process an array](architecture.md) one item at a time with
+`readJsonArray` and `writeJsonArray` from `sersir_json/io`.

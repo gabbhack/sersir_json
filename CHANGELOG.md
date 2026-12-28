@@ -29,7 +29,7 @@
 
 - Use optional schema plans for key matching, ordinary unknown-field skips
   and prequoted field names. Add bounded SSE2 scanning on amd64 C, with a
-  portable fallback. See [measurements](docs/performance.md).
+  portable fallback. See [measurements](bench/performance.md).
 
 - Speed up JSON text scanning, field matching, numeric reads and quoting.
   Stream readers borrow contiguous tokens and stream writers drain fixed-size
