@@ -64,8 +64,8 @@ UTF-8 validation stays enabled. Native builds keep FastScan. The Simdfony
 flag conflicts with `-d:sersirJsonNoSimd`.
 
 Compare your documents on the CPUs you deploy to. Short fields leave little
-work for Simdfony, and frequent escapes can slow down writes. To try
-FastScan alone, remove `-d:sersirJsonSimdfony` and rebuild.
+work for Simdfony. Frequent escapes can slow down stream reads and writes.
+To try FastScan alone, remove `-d:sersirJsonSimdfony` and rebuild.
 
 ## Keep a view of plain text
 
