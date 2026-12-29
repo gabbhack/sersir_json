@@ -34,6 +34,30 @@ for i in 0 .. 32:
   assert must(fromJson(source.toOpenArray(i, i + 9), string)) == "abcdefgh"
   assert rejected(fromJson(source.toOpenArray(i, i + 8), string)).kind == invalidSyntax
 
+# The long writer path is selected by input length, before escaping.
+for n in [2047, 2048, 2049, 8192]:
+  let fill = repeat("x", n - 2)
+  checkText(fill & " /", "\"" & fill & " /\"")
+  checkText(fill & "λ", "\"" & fill & "λ\"")
+  checkText(fill & "\0\"", "\"" & fill & "\\u0000\\\"\"")
+  checkText("\\" & fill & "\t", "\"\\\\" & fill & "\\t\"")
+  let head = repeat("x", 47)
+  let tail = repeat("x", n - 49)
+  checkText(head & "\x1f\"" & tail, "\"" & head & "\\u001f\\\"" & tail & "\"")
+  var output = newStringOfCap(n + 2)
+  for bad in ["\x80" & fill & "\n", head & "\x80" & tail & "\n", fill & "\x80\n",
+      "\n" & fill & "\x80", fill & "x\x80"]:
+    assert rejected(toJson(bad)).kind == invalidValue
+    let dest = newStringStream()
+    assert rejected(writeJson(dest, bad)).kind == invalidValue and dest.data.len == 0
+    must(toJsonInto(output, fill & " /"))
+    assert output == "\"" & fill & " /\""
+    try:
+      toJsonInto(output, bad)
+      panic "expected invalid UTF-8"
+    except SerdeFailure as failure:
+      assert diagnostic(failure).kind == invalidValue and output.len == 0
+
 # Cross the staging boundary with two- and six-byte escapes. Vary both
 # the available tail and the length of the following unescaped run.
 for n in [0, 1, 2, 60, 61, 62, 63, 64, 65, 122, 123, 124, 125, 126, 127, 128, 129, 511, 4095]:

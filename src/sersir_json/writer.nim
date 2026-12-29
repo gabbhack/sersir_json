@@ -157,9 +157,29 @@ proc appendQuoted[B: JsonBuffer](buf: var B; text: openArray[char]; first: int; 
     if high or first < text.len: checkUtf8(text)
     escapeBody(buf, text, first, comma, colon)
 
+when defined(sersirJsonSimdfony):
+  when not defined(sersirJsonFastScan):
+    {.error: "sersirJsonSimdfony requires sersirJsonFastScan".}
+  elif defined(sersirJsonNoSimd):
+    {.error: "sersirJsonSimdfony conflicts with sersirJsonNoSimd".}
+  elif defined(amd64) and not defined(nimNativeBackend):
+    from simdfony/bytes import scanUntil2OrBelowWith
+    import simdfony/execution
+
+func firstEscape(text: openArray[char]; nonAscii: var bool): int
+    {.inline, ensures: result >= 0 and result <= text.len.} =
+  when declared(scanUntil2OrBelowWith):
+    # Only the writer knows the whole string length. Keep escape continuations on scanRun.
+    if text.len >= 2048:
+      let run = scanUntil2OrBelowWith(max256, text, 0, byte('"'), byte('\\'), 32'u8)
+      if run.stop >= 0 and run.stop <= text.len:
+        nonAscii = run.nonAscii
+        return run.stop
+  result = scanRun(text, 0, nonAscii)
+
 proc quoted[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]; comma, colon: bool) {.raises: SerdeFailure.} =
   var nonAscii = false
-  let first = scanRun(text, 0, nonAscii)
+  let first = firstEscape(text, nonAscii)
   if colon: s.finishItem(last = false)
   else: s.startValue()
   appendQuoted(s.buf, text, first, comma, colon, nonAscii)

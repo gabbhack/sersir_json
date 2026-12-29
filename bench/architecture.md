@@ -87,6 +87,33 @@ or multi-document protocol.
   retained input and consumer state. See the [diagnostic example](../examples/diagnostics.nim)
   and [boundary tests](../tests/tlimits.nim).
 
+## Optional long-string writer
+
+For an application that often writes several KiB of plain ASCII per string,
+add this line to the application's Nimble file alongside its JSON dependency.
+
+```nimble
+requires "https://github.com/gabbhack/simdfony#50d3e138e660359194323f8dfb92df1a297489f6"
+```
+
+Run `pnak fetch`, then build with both flags.
+
+```sh
+nimony c -d:release -d:sersirJsonFastScan -d:sersirJsonSimdfony app.nim
+```
+
+On amd64 C, [the writer](../src/sersir_json/writer.nim) uses
+`scanUntil2OrBelowWith(max256, ...)` for the first scan of a string or
+dynamic key of at least 2048 input bytes. The cap allows AVX2 on CPUs that
+support it. Shorter strings, subsequent scans after an escape, all reads
+and other backends keep FastScan. UTF-8 validation still runs for non-ASCII
+input. The option conflicts with `-d:sersirJsonNoSimd`.
+
+Compare with FastScan alone on your actual documents. Frequent escapes,
+small fields and Unicode can leave little work for the first scan.
+Remove `-d:sersirJsonSimdfony` to return to FastScan alone. The adapter
+itself has no required dependency on Simdfony.
+
 ## Reproduce the key comparison
 
 `bench/run.sh` builds `bench/strings.nim` twice per release backend (C and native). `-d:sersirJsonOwnedKeys`
