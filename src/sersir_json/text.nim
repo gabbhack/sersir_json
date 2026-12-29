@@ -1,6 +1,12 @@
 {.feature: "staticContracts".}
 import std/unicode
 import sersir/protocol
+when defined(sersirJsonSimdfony):
+  when not defined(sersirJsonFastScan):
+    {.error: "sersirJsonSimdfony requires sersirJsonFastScan".}
+  elif defined(sersirJsonNoSimd):
+    {.error: "sersirJsonSimdfony conflicts with sersirJsonNoSimd".}
+
 when defined(sersirJsonFastScan):
   import sersir_json/fastscan
   export fastscan

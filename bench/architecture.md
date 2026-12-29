@@ -87,19 +87,26 @@ or multi-document protocol.
   retained input and consumer state. See the [diagnostic example](../examples/diagnostics.nim)
   and [boundary tests](../tests/tlimits.nim).
 
-## Optional long-string writer
+## Optional scanning for long strings
 
-See [Write long strings with Simdfony](../docs/performance.md#write-long-strings-with-simdfony)
+See [Use Simdfony for long strings](../docs/performance.md#use-simdfony-for-long-strings)
 for the pinned dependency and build flags.
 
 With `-d:sersirJsonFastScan -d:sersirJsonSimdfony` on amd64 C,
-[the writer](../src/sersir_json/writer.nim) uses
-`scanUntil2OrBelowWith(max256, ...)` for the first scan of a string or
-dynamic key of at least 2048 input bytes. The cap allows AVX2 on CPUs that
-support it. Shorter strings, subsequent scans after an escape, all reads
-and other backends keep FastScan. UTF-8 validation still runs for non-ASCII
-input. The [writer tests](../tests/thotpaths.nim) cover both sides of the
-threshold and invalid UTF-8 before and after the first escape.
+the [scanner](../src/sersir_json/fastscan.nim) accumulates high bits
+across complete 16-byte SSE2 blocks. In the first block with a delimiter
+only earlier bytes count. A large input can contain many short tokens,
+so the scanner waits for 2048 uninterrupted bytes before calling
+`scanUntil2OrBelowWith(max256, ...)` with at least 128 bytes left in the
+slice. It combines the two non-ASCII flags for UTF-8 validation.
+The [writer](../src/sersir_json/writer.nim) can skip this prefix on
+the first scan because it knows the input string length.
+
+The cap allows AVX2 on supported CPUs. Compare against FastScan alone on
+the target hardware. [Array benchmarks](shortstrings.nim) cover the
+2048-byte handoff and Simdfony's own 16-byte prefix. The
+[scanner tests](../tests/tscan.nim) check offsets and high bytes on both
+sides of each boundary.
 
 ## Reproduce the key comparison
 

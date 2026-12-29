@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- [Enable Simdfony for long JSON strings](docs/performance.md#write-long-strings-with-simdfony)
-  on amd64 C. The default build and its dependencies are unchanged.
+- [Enable Simdfony for long JSON strings](docs/performance.md#use-simdfony-for-long-strings)
+  when reading or writing on amd64 C. The default build and its dependencies
+  are unchanged.
 
 ## 1.0.0-rc.1
 

@@ -157,14 +157,9 @@ proc appendQuoted[B: JsonBuffer](buf: var B; text: openArray[char]; first: int; 
     if high or first < text.len: checkUtf8(text)
     escapeBody(buf, text, first, comma, colon)
 
-when defined(sersirJsonSimdfony):
-  when not defined(sersirJsonFastScan):
-    {.error: "sersirJsonSimdfony requires sersirJsonFastScan".}
-  elif defined(sersirJsonNoSimd):
-    {.error: "sersirJsonSimdfony conflicts with sersirJsonNoSimd".}
-  elif defined(amd64) and not defined(nimNativeBackend):
-    from simdfony/bytes import scanUntil2OrBelowWith
-    import simdfony/execution
+when defined(sersirJsonSimdfony) and defined(amd64) and not defined(nimNativeBackend):
+  from simdfony/bytes import scanUntil2OrBelowWith
+  import simdfony/execution
 
 func firstEscape(text: openArray[char]; nonAscii: var bool): int
     {.inline, ensures: result >= 0 and result <= text.len.} =

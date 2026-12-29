@@ -33,9 +33,9 @@ For inputs too large to keep as a sequence, [process one item at a
 time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/ownership.md#reuse-a-writer-buffer)
 for ownership and behavior after a failed write.
 
-## Write long strings with Simdfony
+## Use Simdfony for long strings
 
-If you often write several KiB of plain ASCII in a single field, try
+If you often read or write several KiB of plain ASCII in a single field, try
 Simdfony with the C backend on amd64. The default build needs no extra
 dependency.
 
@@ -52,14 +52,20 @@ pnak fetch
 nimony c -d:release -d:sersirJsonFastScan -d:sersirJsonSimdfony app.nim
 ```
 
-For each string or dynamic key of at least 2048 bytes before escaping,
-the writer uses Simdfony to find the first byte that needs escaping.
-Shorter strings, scans after an escape, reads and native builds keep
-FastScan. UTF-8 validation stays enabled.
+- **Reading.** The reader scans up to 2048 bytes with SSE2. If it finds
+  no quote, backslash or control byte and at least 128 bytes remain in
+  the current buffer, Simdfony scans the rest of the run. This applies
+  to owned and borrowed strings, skipped values and blocking streams.
+- **Writing.** The writer already knows the length of each string and
+  dynamic key. At 2048 bytes or more it can use Simdfony immediately.
+  After an escape it uses the same scanner as the reader.
 
-Compare both builds on your own documents. Frequent escapes can slow
-down writes. To try FastScan alone, remove `-d:sersirJsonSimdfony` and
-rebuild. The Simdfony flag conflicts with `-d:sersirJsonNoSimd`.
+UTF-8 validation stays enabled. Native builds keep FastScan. The Simdfony
+flag conflicts with `-d:sersirJsonNoSimd`.
+
+Compare your documents on the CPUs you deploy to. Short fields leave little
+work for Simdfony, and frequent escapes can slow down writes. To try
+FastScan alone, remove `-d:sersirJsonSimdfony` and rebuild.
 
 ## Keep a view of plain text
 

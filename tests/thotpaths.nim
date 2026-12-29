@@ -58,6 +58,17 @@ for n in [2047, 2048, 2049, 8192]:
     except SerdeFailure as failure:
       assert diagnostic(failure).kind == invalidValue and output.len == 0
 
+# Validate UTF-8 across the 2048-byte scan boundary, including the stream path.
+for n in [0, 2047, 2048, 2064, 4095]:
+  let head = repeat("x", n)
+  let tail = repeat("y", 8192 - n)
+  let value = head & "🌍" & tail
+  checkText(value, "\"" & value & "\"")
+  let bad = "\"" & head & "\x80" & tail & "\""
+  assert rejected(fromJson(bad, string)).kind == invalidValue
+  assert rejected(fromJsonBorrowed(bad, TextSpan)).kind == invalidValue
+  assert rejected(streamed(bad, string)).kind == invalidValue
+
 # Cross the staging boundary with two- and six-byte escapes. Vary both
 # the available tail and the length of the following unescaped run.
 for n in [0, 1, 2, 60, 61, 62, 63, 64, 65, 122, 123, 124, 125, 126, 127, 128, 129, 511, 4095]:

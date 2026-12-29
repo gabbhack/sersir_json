@@ -32,7 +32,7 @@ fi
 # No --path overrides: the installed consumer must work with Pnak's paths.
 if [ "${1:-}" = --simdfony ]; then
   test "$(git -C deps/simdfony rev-parse HEAD)" = "$simdfony"
-  cp "$adapter/tests/thotpaths.nim" "$adapter/tests/checkcalls.nim" .
+  cp "$adapter/tests/thotpaths.nim" "$adapter/tests/tscan.nim" "$adapter/tests/checkcalls.nim" .
   reject() {
     message=$1
     shift
@@ -48,6 +48,7 @@ if [ "${1:-}" = --simdfony ]; then
   set -- -d:sersirJsonFastScan -d:sersirJsonSimdfony
   "$compiler" --silentMake check "$@" thotpaths.nim
   "$compiler" --silentMake c -d:release -r "$@" thotpaths.nim
+  "$compiler" --silentMake c -d:release -r "$@" tscan.nim
 fi
 cp "$adapter/tests/installed.nim" .
 cp "$adapter/bench/counted.nim" .
