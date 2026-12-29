@@ -8,6 +8,7 @@ Use Nimony 0.6.5 at `e5cbbd77` on Linux x86-64. Add `requires "https://github.co
 - Read one complete document. Readers validate and skip unknown values unless the model rejects them. Duplicate known keys fail even through aliases. A plain `Opt[T]` requires its key. Use `omitNone` for an absent option.
 - Start with `string` for owned text. A `TextView` can retain the input. In the unstable `fromJsonBorrowed` API, a `TextSpan` requires plain text. Preserve the document and its original input. Use `toJson(doc)` to resolve spans when writing.
 - Use `toJsonInto(output, value)` to replace a separate output string. Consume each result before the next write.
+- For long ASCII writes on amd64 C, optionally add the Simdfony dependency pinned in the performance guide and build with `-d:sersirJsonFastScan -d:sersirJsonSimdfony`. The writer uses it for the first scan of strings and dynamic keys of at least 2048 bytes.
 - Import `sersir_json/io` for blocking streams. Readers run through EOF. Writers take an exact count for arrays. Earlier callbacks and partial writes survive failure.
 - Set finite `DecodeLimits` on input from other systems. Catch `SerdeFailure` at the boundary. Use `diagnostic(failure).kind` for decisions and `path` to locate the value.
 - Check examples with `nimony c -r file.nim` and `nimony n -r file.nim`.
@@ -19,7 +20,7 @@ Use Nimony 0.6.5 at `e5cbbd77` on Linux x86-64. Add `requires "https://github.co
 - [Nested models and variants](https://gabbhack.github.io/sersir/json/models.md)
 - [Dynamic object keys and plain JSON strings](https://gabbhack.github.io/sersir/json/recipes.md)
 - [Streams and limits](https://gabbhack.github.io/sersir/json/architecture.md)
-- [Output buffers and TextView](https://gabbhack.github.io/sersir/json/performance.md)
+- [Output buffers, optional Simdfony writes and TextView](https://gabbhack.github.io/sersir/json/performance.md)
 - [Write a codec](https://gabbhack.github.io/sersir/guide/codecs.md)
 - [JSON API](https://gabbhack.github.io/sersir/api/sersir_json.html)
 - [Stream API](https://gabbhack.github.io/sersir/api/sersir_json/io.html)

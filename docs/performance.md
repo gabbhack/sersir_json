@@ -33,6 +33,34 @@ For inputs too large to keep as a sequence, [process one item at a
 time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/ownership.md#reuse-a-writer-buffer)
 for ownership and behavior after a failed write.
 
+## Write long strings with Simdfony
+
+If you often write several KiB of plain ASCII in a single field, try
+Simdfony with the C backend on amd64. The default build needs no extra
+dependency.
+
+Add this line to your application's `.nimble` file alongside `sersir_json`.
+
+```nimble
+requires "https://github.com/gabbhack/simdfony#4a28b1b6c0929b3953936d06d9653a7df3c1fbfb"
+```
+
+Fetch the dependency and build your application with both flags.
+
+```sh
+pnak fetch
+nimony c -d:release -d:sersirJsonFastScan -d:sersirJsonSimdfony app.nim
+```
+
+For each string or dynamic key of at least 2048 bytes before escaping,
+the writer uses Simdfony to find the first byte that needs escaping.
+Shorter strings, scans after an escape, reads and native builds keep
+FastScan. UTF-8 validation stays enabled.
+
+Compare both builds on your own documents. Frequent escapes can slow
+down writes. To try FastScan alone, remove `-d:sersirJsonSimdfony` and
+rebuild. The Simdfony flag conflicts with `-d:sersirJsonNoSimd`.
+
 ## Keep a view of plain text
 
 Use `fromJsonView` when you need a few strings from a larger document.

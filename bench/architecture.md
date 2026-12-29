@@ -89,30 +89,17 @@ or multi-document protocol.
 
 ## Optional long-string writer
 
-For an application that often writes several KiB of plain ASCII per string,
-add this line to the application's Nimble file alongside its JSON dependency.
+See [Write long strings with Simdfony](../docs/performance.md#write-long-strings-with-simdfony)
+for the pinned dependency and build flags.
 
-```nimble
-requires "https://github.com/gabbhack/simdfony#50d3e138e660359194323f8dfb92df1a297489f6"
-```
-
-Run `pnak fetch`, then build with both flags.
-
-```sh
-nimony c -d:release -d:sersirJsonFastScan -d:sersirJsonSimdfony app.nim
-```
-
-On amd64 C, [the writer](../src/sersir_json/writer.nim) uses
+With `-d:sersirJsonFastScan -d:sersirJsonSimdfony` on amd64 C,
+[the writer](../src/sersir_json/writer.nim) uses
 `scanUntil2OrBelowWith(max256, ...)` for the first scan of a string or
 dynamic key of at least 2048 input bytes. The cap allows AVX2 on CPUs that
 support it. Shorter strings, subsequent scans after an escape, all reads
 and other backends keep FastScan. UTF-8 validation still runs for non-ASCII
-input. The option conflicts with `-d:sersirJsonNoSimd`.
-
-Compare with FastScan alone on your actual documents. Frequent escapes,
-small fields and Unicode can leave little work for the first scan.
-Remove `-d:sersirJsonSimdfony` to return to FastScan alone. The adapter
-itself has no required dependency on Simdfony.
+input. The [writer tests](../tests/thotpaths.nim) cover both sides of the
+threshold and invalid UTF-8 before and after the first escape.
 
 ## Reproduce the key comparison
 
