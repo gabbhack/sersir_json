@@ -323,9 +323,7 @@ proc readJson*[T: Deserializable[Reader]](input: Stream; t: typedesc[T];
   ## Read through EOF. No TextSpan or references into the refill buffer.
   var d: Reader
   initReader(d, input, limits)
-  let value = deserialize(d, T)
-  d.finishRead()
-  result = ensureMove(value)
+  result = d.readDocument(T)
 
 proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T]; state: var C;
     consume: proc (state: var C; item: sink T) {.raises: SerdeFailure.};
@@ -336,7 +334,13 @@ proc readJsonArray*[T: Deserializable[Reader]; C](input: Stream; t: typedesc[T];
   var n = 0
   let count = d.openSeq()
   while d.nextElement(ElementPosition(n), count):
-    atPath($n): (block: consume)(state, deserialize(d, T))
+    atPath($n):
+      # Unread bytes include the current chunk when a token spans refills.
+      let before = d.remaining + d.used - d.pos
+      let item = deserialize(d, T)
+      if d.depth != 1 or d.remaining + d.used - d.pos == before:
+        reject(invalidSyntax, "expected a complete array item")
+      (block: consume)(state, ensureMove(item))
     inc n
   d.closeSeq()
   d.finishRead()
