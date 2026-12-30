@@ -53,6 +53,7 @@ Output: `{"temperature_2m":18.5}`
 
 - [Read nested records](docs/models.md) · [Read dynamic keys](docs/recipes.md) · [Choose a string lifetime](docs/guide.md#choose-a-string-lifetime)
 - [Process a stream](docs/architecture.md) · [Set decode limits](docs/architecture.md#limit-a-json-stream) · [Reuse output buffers](docs/performance.md)
+- [Read and write long strings with Simdfony](docs/performance.md#use-simdfony-for-long-strings) (optional, amd64 C)
 - [Write a codec](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/codecs.md) · [Contributing](CONTRIBUTING.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Protocol 4](sersir_json.nimble) · [MIT](LICENSE)

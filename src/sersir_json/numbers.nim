@@ -101,9 +101,14 @@ func readFloat*[F: SomeFloat](d: var ViewReader; t: typedesc[F]): F {.raises: Se
   # destination precision then rounds once, even for float32.
   const powers = [1'i64, 10, 100, 1000, 10000, 100000, 1000000, 10000000,
     100000000, 1000000000, 10000000000, 100000000000, 1000000000000,
-    10000000000000, 100000000000000, 1000000000000000]
-  let maxDigits = if sizeof(F) == 4: 7 else: 15
-  if not hasExp and scale >= 0 and scale < powers.len and whole + scale <= maxDigits:
+    10000000000000, 100000000000000, 1000000000000000, 10000000000000000,
+    100000000000000000, 1000000000000000000]
+  # A 19-digit accumulator cannot wrap uint64. Limit its value to the
+  # exact integer range and the divisor to an exactly representable power
+  # of ten (5^10 fits in 24 bits, 5^18 in 53).
+  const maxMantissa = when F is float32: 1'u64 shl 24 else: 1'u64 shl 53
+  const maxScale = when F is float32: 10 else: powers.len - 1
+  if not hasExp and scale >= 0 and scale <= maxScale and whole + scale <= 19 and mantissa <= maxMantissa:
     when F is float32:
       let value = float32(int64(mantissa)) / float32(powers[scale])
       return if start == first: F(value) else: F(-value)

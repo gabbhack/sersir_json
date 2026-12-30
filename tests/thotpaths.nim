@@ -34,6 +34,54 @@ for i in 0 .. 32:
   assert must(fromJson(source.toOpenArray(i, i + 9), string)) == "abcdefgh"
   assert rejected(fromJson(source.toOpenArray(i, i + 8), string)).kind == invalidSyntax
 
+# Split a four-byte sequence across 16-byte blocks at the UTF-8 threshold.
+for n in [63, 64, 65]:
+  let head = repeat("x", 47)
+  let tail = repeat("y", n - head.len - 4)
+  let value = head & "\xf4\x8f\xbf\xbf" & tail
+  checkText(value, "\"" & value & "\"")
+  for bad in [head & "\xf4\x90\x80\x80" & tail, repeat("x", n - 1) & "\xc2"]:
+    let wire = "\"" & bad & "\""
+    assert rejected(fromJson(wire, string)).kind == invalidValue
+    assert rejected(streamed(wire, string)).kind == invalidValue
+    assert rejected(toJson(bad)).kind == invalidValue
+    assert rejected(writeJson(newStringStream(), bad)).kind == invalidValue
+
+# The long writer path is selected by input length, before escaping.
+for n in [511, 512, 513, 2047, 2048, 2049, 8192]:
+  let fill = repeat("x", n - 2)
+  checkText(fill & " /", "\"" & fill & " /\"")
+  checkText(fill & "λ", "\"" & fill & "λ\"")
+  checkText(fill & "\0\"", "\"" & fill & "\\u0000\\\"\"")
+  checkText("\\" & fill & "\t", "\"\\\\" & fill & "\\t\"")
+  let head = repeat("x", 47)
+  let tail = repeat("x", n - 49)
+  checkText(head & "\x1f\"" & tail, "\"" & head & "\\u001f\\\"" & tail & "\"")
+  var output = newStringOfCap(n + 2)
+  for bad in ["\x80" & fill & "\n", head & "\x80" & tail & "\n", fill & "\x80\n",
+      "\n" & fill & "\x80", fill & "x\x80"]:
+    assert rejected(toJson(bad)).kind == invalidValue
+    let dest = newStringStream()
+    assert rejected(writeJson(dest, bad)).kind == invalidValue and dest.data.len == 0
+    must(toJsonInto(output, fill & " /"))
+    assert output == "\"" & fill & " /\""
+    try:
+      toJsonInto(output, bad)
+      panic "expected invalid UTF-8"
+    except SerdeFailure as failure:
+      assert diagnostic(failure).kind == invalidValue and output.len == 0
+
+# Validate UTF-8 across the 2048-byte scan boundary, including the stream path.
+for n in [0, 2047, 2048, 2064, 4095]:
+  let head = repeat("x", n)
+  let tail = repeat("y", 8192 - n)
+  let value = head & "🌍" & tail
+  checkText(value, "\"" & value & "\"")
+  let bad = "\"" & head & "\x80" & tail & "\""
+  assert rejected(fromJson(bad, string)).kind == invalidValue
+  assert rejected(fromJsonBorrowed(bad, TextSpan)).kind == invalidValue
+  assert rejected(streamed(bad, string)).kind == invalidValue
+
 # Cross the staging boundary with two- and six-byte escapes. Vary both
 # the available tail and the length of the following unescaped run.
 for n in [0, 1, 2, 60, 61, 62, 63, 64, 65, 122, 123, 124, 125, 126, 127, 128, 129, 511, 4095]:
@@ -85,12 +133,17 @@ for wire in ["-", "-01", "00", "1.", "12345678e-", "-0.e1", "1844674407370955161
 for wire in ["12345678.0", "18446744073709551616e1"]:
   assert rejected(fromJson(wire, uint64)).kind == wrongType
 for wire in ["-0", "-0.0", "1.234567", "9999999", "99999999", "0.00000000000001", "999999999999999",
-    "-3.141592653589793", "-9007199254740993", "1.40129846e-45", "1.234567890123456789e+12"]:
+    "16777216", "16777217", "-167772.15", "0.0000000001", "0.00000000001", "-3.141592653589793",
+    "9007199254740992", "-9007199254740993", "-0.000000000000000000", "0.000000000000000001",
+    "0.0000000000000000001", "18446744073709551616.0", "184467440737095516.16", "1.40129846e-45",
+    "1.234567890123456789e+12"]:
   var f = 0'f32
   var g = 0'f64
   assert parseFloat(wire, f) == wire.len and parseFloat(wire, g) == wire.len
   assert cast[uint32](must(fromJson(wire, float32))) == cast[uint32](f)
   assert cast[uint64](must(fromJson(wire, float64))) == cast[uint64](g)
+  assert cast[uint32](must(streamed(wire, float32))) == cast[uint32](f)
+  assert cast[uint64](must(streamed(wire, float64))) == cast[uint64](g)
 
 # A high byte after an escape, including an escaped run crossing the block
 # boundary, must not bypass validation even when the prefix is all ASCII.
@@ -139,3 +192,12 @@ template checkBlocks(number: untyped) =
 
 checkBlocks(high(uint64))
 checkBlocks(-1.2345678901234567e-120)
+
+# An exact fit drains once. Only the remaining bytes start a new block.
+for n in [0, 4093, 4094, 4095, 4096, 8190]:
+  let value = repeat("a", n)
+  let stream = Recorder(writeDataImpl: record)
+  assert must(writeJson(stream, value)) == n + 2
+  assert stream.bytes == "\"" & value & "\""
+  if n + 2 <= 4096: assert stream.writes == @[n + 2]
+  else: assert stream.writes == @[4096, n + 2 - 4096]

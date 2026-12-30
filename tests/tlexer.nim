@@ -406,6 +406,16 @@ checkFailAllSplits("[1 2]", seq[int], invalidSyntax, "", DecodeLimits(maxItems: 
 checkFailAllSplits("[1,2]", seq[int], outOfRange, "", DecodeLimits(maxItems: 1))
 checkFailAllSplits("""{"id":1 2}""", Rec, invalidSyntax, "", DecodeLimits(maxItems: 1))
 
+# A second escape may start in the short run after an escape or at a refill.
+for n in [0, 1, 7, 8, 9]:
+  let gap = repeat("x", n)
+  let prefix = "\"\\n" & gap
+  checkOkAllSplits(prefix & "\\\"\\\\\\/\\u0000\\tλ\"", string):
+    assert it == "\n" & gap & "\"\\/\0\tλ"
+  checkFailAllSplits(prefix & "\\z\"", string, invalidSyntax, "")
+  checkFailAllSplits(prefix & "\x80\\t\"", string, invalidValue, "")
+  checkFailAllSplits(prefix & "\x1f\"", string, invalidSyntax, "")
+
 # Splits inside Unicode escapes immediately before failing tokens.
 checkFailAllSplits("""{"name":"λ\uD83C\uDF0D","flag":true,"weight":1xyz}""", WithScalar, invalidSyntax, "/weight")
 checkFailAllSplits("""{"extra":{"a":"\uD83C\uDF0D","b":1xyz},"id":1}""", Rec, invalidSyntax, "/extra")

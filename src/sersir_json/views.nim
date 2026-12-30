@@ -3,6 +3,7 @@
 import std/[parseutils, unicode]
 import sersir
 import sersir_json/text
+from sersir_json/escapetables import unescaped
 include boundary
 
 type
@@ -151,16 +152,6 @@ func unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
   elif code in 0xdc00 .. 0xdfff: reject(invalidSyntax, "unexpected low surrogate")
   result = Rune(code)
 
-func unescape(c: char): char {.inline.} =
-  case c
-  of '"', '\\', '/': result = c
-  of 't': result = '\t'
-  of 'n': result = '\n'
-  of 'r': result = '\r'
-  of 'b': result = '\b'
-  of 'f': result = '\f'
-  else: result = '\0'
-
 func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var int) {.raises: SerdeFailure.} =
   # Batch ordinary runs and short escapes, flushing only for Unicode escapes
   # and full blocks. Validate UTF-8 before consuming the next escape.
@@ -170,34 +161,39 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
     if keep and used > 0: decoded.add buf.toOpenArray(0, used - 1)
     used = 0
   var high = false
-  var start = d.pos
-  while d.pos >= 0 and d.pos < d.input.len:
-    var c = d.input[d.pos]
-    inc d.pos
+  let input = d.input
+  var i = d.pos
+  var start = i
+  while i >= 0 and i < input.len:
+    var c = input[i]
+    inc i
     if c == '\\' or c == '"':
-      remaining.countBytes(d.pos - start - 1)
+      remaining.countBytes(i - start - 1)
       if high:
-        checkUtf8(d.input.toOpenArray(start, d.pos - 2))
+        checkUtf8(input.toOpenArray(start, i - 2))
         high = false
       if c == '"':
         flush()
+        d.pos = i
         return
-      if d.pos < 0 or d.pos >= d.input.len: reject(invalidSyntax, "truncated escape")
-      let code = d.input[d.pos]
-      inc d.pos
+      if i < 0 or i >= input.len: reject(invalidSyntax, "truncated escape")
+      let code = input[i]
+      inc i
       if code == 'u':
+        d.pos = i
         let rune = d.unicodeEscape()
+        i = d.pos
         remaining.countBytes(size(rune))
         flush()
         if keep: decoded.add rune
-        start = d.pos
+        start = i
         continue
-      c = unescape(code)
+      c = unescaped[ord(code)]
       if c == '\0': reject(invalidSyntax, "invalid escape")
       remaining.countBytes(1)
-      start = d.pos
+      start = i
     elif c < ' ':
-      remaining.countBytes(d.pos - start - 1)
+      remaining.countBytes(i - start - 1)
       reject(invalidSyntax, "unescaped control character")
     elif c >= '\x80': high = true
     if used < 0 or used >= buf.len: reject(outOfRange, "invalid string block")
@@ -206,19 +202,19 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
     if used == buf.len:
       # At a block boundary continue a long run with the word scanner.
       # Keep the original start for UTF-8 validation across the boundary.
-      let first = d.pos
+      let first = i
       var tail = false
-      if first < 0 or first > d.input.len: reject(invalidSyntax, "invalid escape")
-      d.pos = scanRun(d.input, first, tail)
+      if first < 0 or first > input.len: reject(invalidSyntax, "invalid escape")
+      i = scanRun(input, first, tail)
       high = high or tail
-      if d.pos - start > remaining: reject(outOfRange, "string byte limit exceeded")
+      if i - start > remaining: reject(outOfRange, "string byte limit exceeded")
       # Reserve the first block and its long tail together. Leave one block
       # of slack when more escapes follow, never beyond the input slice.
-      if keep and decoded.len == 0 and d.pos > first:
-        decoded = newStringOfCap(used + min(d.input.len - first, d.pos - first + buf.len))
+      if keep and decoded.len == 0 and i > first:
+        decoded = newStringOfCap(used + min(input.len - first, i - first + buf.len))
       flush()
-      if keep and d.pos > first: decoded.add d.input.toOpenArray(first, d.pos - 1)
-  remaining.countBytes(d.pos - start)
+      if keep and i > first: decoded.add input.toOpenArray(first, i - 1)
+  remaining.countBytes(i - start)
   reject(invalidSyntax, "unterminated string")
 
 func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.raises: SerdeFailure.} =
@@ -310,7 +306,7 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
           if keepOverflow: overflowToken.add rune
         start = d.pos
         continue
-      c = unescape(code)
+      c = unescaped[ord(code)]
       if c == '\0': reject(invalidSyntax, "invalid escape")
       remaining.countBytes(1)
       start = d.pos

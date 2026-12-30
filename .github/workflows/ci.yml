@@ -12,7 +12,11 @@ permissions:
 
 jobs:
   verify:
-    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [standard, simdfony]
+    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}${{ matrix.mode == 'simdfony' && ' / Simdfony' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -30,6 +34,10 @@ jobs:
         with:
           track: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}
       - name: Check adapter-first Pnak installation
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: matrix.mode == 'standard' && (github.event_name == 'pull_request' || github.event_name == 'push')
         run: sersir_json/tests/pnak.sh
-      - run: sersir/tools/ci.sh test sersir_json
+      - if: matrix.mode == 'standard'
+        run: sersir/tools/ci.sh test sersir_json
+      - name: Check optional Simdfony reader and writer via Pnak
+        if: matrix.mode == 'simdfony'
+        run: sersir_json/tests/pnak.sh --simdfony

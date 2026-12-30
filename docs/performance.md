@@ -33,6 +33,43 @@ For inputs too large to keep as a sequence, [process one item at a
 time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/ownership.md#reuse-a-writer-buffer)
 for ownership and behavior after a failed write.
 
+## Use Simdfony for long strings
+
+Try Simdfony on amd64 C if you read or write long ASCII or Unicode
+strings. It can speed up both delimiter searches and UTF-8 validation.
+The default build needs no extra dependency.
+
+Add this line to your application's `.nimble` file alongside `sersir_json`.
+
+```nimble
+requires "https://github.com/gabbhack/simdfony#6baa5ac66c4eba34757ca6512959f88d827751c9"
+```
+
+Fetch the dependency and build your application with both flags.
+
+```sh
+pnak fetch
+nimony c -d:release -d:sersirJsonFastScan -d:sersirJsonSimdfony app.nim
+```
+
+- **Reading.** The reader scans up to 2048 bytes with SSE2. If it finds
+  no quote, backslash or control byte and at least 128 bytes remain in
+  the current buffer, Simdfony scans the rest of the run. This applies
+  to owned and borrowed strings, skipped values and blocking streams.
+- **Writing.** The writer already knows the length of each string and
+  dynamic key. At 512 bytes or more it can use Simdfony immediately.
+  After an escape it uses the same scanner as the reader.
+- **UTF-8.** Both paths use `isValidUtf8` for slices that need validation.
+  The pinned version uses SSE2 from 64 bytes and the standard validator
+  for shorter slices. This works independently of the scan thresholds.
+
+Native builds keep FastScan and the standard UTF-8 validator. The
+Simdfony flag conflicts with `-d:sersirJsonNoSimd`.
+
+Compare your documents on the CPUs you deploy to. Short fields leave little
+work for Simdfony. Frequent escapes can slow down stream reads and writes.
+To try FastScan alone, remove `-d:sersirJsonSimdfony` and rebuild.
+
 ## Keep a view of plain text
 
 Use `fromJsonView` when you need a few strings from a larger document.

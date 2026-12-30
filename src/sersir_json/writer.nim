@@ -1,6 +1,7 @@
 {.feature: "staticContracts".}
 ## Text output for one message.
 import sersir_json/text
+from sersir_json/escapetables import escapeCodes
 import sersir
 include boundary
 
@@ -64,7 +65,7 @@ iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
     let run = i
     while i >= 0 and i < text.len:
       let c = text[i]
-      if c < ' ' or c == '"' or c == '\\': break
+      if escapeCodes[ord(c)] != '\0': break
       if c >= '\x80': nonAscii = true
       inc i
       if i - run == 8:
@@ -79,7 +80,7 @@ type EscapeBlock = array[256, char]
 
 func putEscape(dst: var EscapeBlock; pos: int; c: char): int
     {.inline, requires: pos >= 0 and pos <= 250, ensures: result >= 2 and result <= 256.} =
-  let code = escapeCode(c)
+  let code = escapeCodes[ord(c)]
   dst[pos] = '\\'
   dst[pos + 1] = code
   if code == 'u':
@@ -136,7 +137,7 @@ proc appendQuotedString(buf: var string; text: openArray[char]; first: int; comm
   var nonAscii = high
   for i in escapes(text, first, nonAscii):
     if i < 0 or i >= text.len: reject(outOfRange, "invalid escape offset")
-    case escapeCode(text[i])
+    case escapeCodes[ord(text[i])]
     of 'u': size += 5
     else: inc size
     if size > MaxContainerLen: reject(outOfRange, "JSON string too long")
@@ -157,9 +158,24 @@ proc appendQuoted[B: JsonBuffer](buf: var B; text: openArray[char]; first: int; 
     if high or first < text.len: checkUtf8(text)
     escapeBody(buf, text, first, comma, colon)
 
+when defined(sersirJsonSimdfony) and defined(amd64) and not defined(nimNativeBackend):
+  from simdfony/bytes import scanUntil2OrBelowWith
+  import simdfony/execution
+
+func firstEscape(text: openArray[char]; nonAscii: var bool): int
+    {.inline, ensures: result >= 0 and result <= text.len.} =
+  when declared(scanUntil2OrBelowWith):
+    # Only the writer knows the whole string length. Keep escape continuations on scanRun.
+    if text.len >= 512:
+      let run = scanUntil2OrBelowWith(max256, text, 0, byte('"'), byte('\\'), 32'u8)
+      if run.stop >= 0 and run.stop <= text.len:
+        nonAscii = run.nonAscii
+        return run.stop
+  result = scanRun(text, 0, nonAscii)
+
 proc quoted[B: JsonBuffer](s: var JsonWriter[B]; text: openArray[char]; comma, colon: bool) {.raises: SerdeFailure.} =
   var nonAscii = false
-  let first = scanRun(text, 0, nonAscii)
+  let first = firstEscape(text, nonAscii)
   if colon: s.finishItem(last = false)
   else: s.startValue()
   appendQuoted(s.buf, text, first, comma, colon, nonAscii)
@@ -222,8 +238,7 @@ proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragm
     raises: SerdeFailure.} =
   if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
   s.finishItem(last = false)
-  let first = ord(int(index) == 0)
-  let key = fragment.toOpenArray(first, fragment.high)
+  let key = if int(index) == 0: fragment.toOpenArray(1, fragment.high) else: fragment.toOpenArray()
   when B is string:
     if key.len > MaxContainerLen - string(s.buf).len: reject(outOfRange, "JSON document too long")
   s.buf.add key

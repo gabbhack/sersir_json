@@ -25,7 +25,7 @@ proc streamItems(): int =
     result = x[0].len+x[127].len
   except SerdeFailure as e: panic diagnostic(e).message
 
-for n in [7, 8, 10, 20, 36, 39, 40, 41, 71, 72, 73, 256]:
+for n in [7, 8, 10, 20, 36, 39, 40, 41, 71, 72, 73, 256, 512, 1024, 2047, 2048, 2049, 2063, 2064, 2065, 4096]:
   let value = "\"" & repeat("a", n) & "\""
   wire = "[" & repeat(value & ",", 127) & value & "]"
   if readItems() != 2*n or readViews() != 2*n or streamItems() != 2*n: panic "wrong value"

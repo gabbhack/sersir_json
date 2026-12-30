@@ -29,9 +29,12 @@ in models. Import `sersir` to declare and use models.
   names. Ordinary skips copy plain unknown names only for an error path;
   escaped keys may require decoded storage.
 - [numbers](../src/sersir_json/numbers.nim): parse typed integers directly,
-  checking the original length and digits for overflow. Short decimals with
-  exactly representable operands round once in the target precision. Exponents
-  and longer decimals use the standard parser after JSON grammar validation.
+  checking the original length and digits for overflow. For decimals without
+  an exponent, at most 19 digits fit the unsigned accumulator unconditionally.
+  Use a single division when the mantissa is at most 2^24 for float32 or
+  2^53 for float64 and the fractional part has at most 10 or 18 digits
+  respectively. Both operands are then exact in the target precision.
+  All other cases use the standard parser after JSON grammar validation.
 - [framing](../src/sersir_json/framing.nim): shared container grammar and skip
   traversal, included in both readers after scalar operations are defined.
   Unknown values use the same validation and budget as decoded values.
@@ -51,8 +54,11 @@ in models. Import `sersir` to declare and use models.
 - [io](../src/sersir_json/io.nim): a separate `std/streams` import. A blocking
   read returning zero means EOF. Short reads are allowed, even inside Unicode
   escapes. Read tokens in place from the 4096-byte refill buffer. Copy only
-  tokens crossing a refill into reusable scratch. A `readChars` callback can
-  inspect plain text directly in either buffer. Escapes need decoded storage.
+  tokens crossing a refill into reusable scratch. After an escape, check up to
+  eight bytes for another escape before calling the scanner again. The decoder
+  still checks the entire escaped token for valid escapes, UTF-8 and limits.
+  A `readChars` callback can inspect plain text directly in either buffer.
+  Escapes need decoded storage.
   Never retain a slice after the callback returns. To report errors when
   skipping an unknown value, retain a COW owner, not a slice, across refills.
   A refill can then detach the buffer. Memory scales with the
@@ -60,8 +66,9 @@ in models. Import `sersir` to declare and use models.
   size. A whole `readJson` result can occupy the entire input size. A single
   unbounded token can do so too.
 
-The writer drains a reusable string in 4096-byte blocks, including when a
-formatted number crosses a block boundary. Check the initial reservation
+The writer appends a fragment directly when it fits in the remaining space.
+It drains a reusable string in 4096-byte blocks, including when a formatted
+number crosses a block boundary. Check the initial reservation
 before invoking a serializer or producer, and the separate float formatting
 buffer before appending its digits. A failed allocation in either returns
 `outOfRange`. `writeData` synchronously consumes the live bytes without a
@@ -86,6 +93,35 @@ or multi-document protocol.
 - These limits bound wire input. Heap use also depends on models, codecs,
   retained input and consumer state. See the [diagnostic example](../examples/diagnostics.nim)
   and [boundary tests](../tests/tlimits.nim).
+
+## Optional scanning for long strings
+
+See [Use Simdfony for long strings](../docs/performance.md#use-simdfony-for-long-strings)
+for the pinned dependency and build flags.
+
+With `-d:sersirJsonFastScan -d:sersirJsonSimdfony` on amd64 C,
+the [scanner](../src/sersir_json/fastscan.nim) accumulates high bits
+across complete 16-byte SSE2 blocks. In the first block with a delimiter
+only earlier bytes count. A large input can contain many short tokens,
+so the scanner waits for 2048 uninterrupted bytes before calling
+`scanUntil2OrBelowWith(max256, ...)` with at least 128 bytes left in the
+slice. It combines the two non-ASCII flags for UTF-8 validation.
+The [writer](../src/sersir_json/writer.nim) knows the input string length
+and skips this prefix on the first scan at 512 bytes or more. Lowering
+the reader's threshold can add dispatch overhead when the closing quote
+is just past the prefix.
+
+The shared [UTF-8 check](../src/sersir_json/text.nim) passes complete
+slices to `simdfony/utf8.isValidUtf8`. The library chooses between SSE2
+and the standard validator. A stream token crossing a refill is assembled
+before validation, so a code point may span two reads. The adapter keeps
+the same `invalidValue` diagnostic on invalid input.
+
+The cap allows AVX2 on supported CPUs. Compare against FastScan alone on
+the target hardware. [Array benchmarks](shortstrings.nim) cover the
+2048-byte handoff and Simdfony's own 16-byte prefix. The
+[scanner tests](../tests/tscan.nim) check offsets and high bytes on both
+sides of each boundary.
 
 ## Reproduce the key comparison
 
@@ -114,7 +150,8 @@ benchmarks as correctness tests.
 
 The same command runs [hotpaths](../bench/hotpaths.nim) with normal slice
 lookup on each backend. It measures arrays of records, skipping unknown
-fields, integer and decimal arrays, ASCII, Unicode, sparse and dense escapes,
+fields, integer and decimal arrays (including 16-digit float64 and 8-digit
+float32 inputs), ASCII, Unicode, sparse and dense escapes,
 buffer reuse and blocking `StringStream` I/O. Inputs are prepared before the
 timed loops. Stream cases include stream construction. Allocation counts
 include the destination and are totals across seven batches.

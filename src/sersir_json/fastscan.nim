@@ -24,23 +24,67 @@ when defined(amd64):
 when defined(amd64) and not defined(nimNativeBackend) and not defined(sersirJsonNoSimd):
   {.emit: """
 #include <emmintrin.h>
-static inline unsigned sersir_scan16(const void *p) {
-  const __m128i x = _mm_loadu_si128((const __m128i *)p);
+static inline unsigned sersir_stops(__m128i x) {
   const __m128i q = _mm_cmpeq_epi8(x, _mm_set1_epi8(34));
   const __m128i b = _mm_cmpeq_epi8(x, _mm_set1_epi8(92));
   const __m128i c = _mm_cmpeq_epi8(_mm_min_epu8(x, _mm_set1_epi8(31)), x);
-  const __m128i m = _mm_or_si128(_mm_or_si128(q, b), c);
-  return (unsigned)_mm_movemask_epi8(m) | ((unsigned)_mm_movemask_epi8(x) << 16);
+  return (unsigned)_mm_movemask_epi8(_mm_or_si128(_mm_or_si128(q, b), c));
 }
 """.}
-  func scan16(p: pointer): uint32 {.importc: "sersir_scan16", nodecl.}
+  when defined(sersirJsonSimdfony):
+    from simdfony/bytes import scanUntil2OrBelowWith
+    import simdfony/execution
+    {.emit: """
+/* n is a multiple of 16. Reduce high bits only once, excluding bytes after the stop. */
+static inline unsigned sersir_prefix(const void *src, unsigned n, unsigned *high) {
+  const char *p = (const char *)src;
+  __m128i seen = _mm_setzero_si128();
+  for (unsigned i = 0; i < n; i += 16) {
+    const __m128i x = _mm_loadu_si128((const __m128i_u *)(p + i));
+    const unsigned stop = sersir_stops(x);
+    if (stop) {
+      const unsigned j = __builtin_ctz(stop);
+      *high = _mm_movemask_epi8(seen) | (_mm_movemask_epi8(x) & ((1u << j) - 1));
+      return i + j;
+    }
+    seen = _mm_or_si128(seen, x);
+  }
+  *high = _mm_movemask_epi8(seen);
+  return n;
+}
+""".}
+    func scanPrefix16(p: pointer; n: uint32; high: var uint32): uint32 {.importc: "sersir_prefix", nodecl.}
+  else:
+    {.emit: """
+static inline unsigned sersir_scan16(const void *p) {
+  const __m128i x = _mm_loadu_si128((const __m128i_u *)p);
+  return sersir_stops(x) | ((unsigned)_mm_movemask_epi8(x) << 16);
+}
+""".}
+    func scan16(p: pointer): uint32 {.importc: "sersir_scan16", nodecl.}
 
 func scanRaw(text: openArray[char]; first: int; nonAscii: var bool): int =
   ## Return the exclusive end of an unescaped run. Only report high bytes
   ## within the run, never in the next token or outside the supplied slice.
   var i = first
   var seen = 0'u64
-  when declared(scan16):
+  when declared(scanPrefix16):
+    # A long input can contain many short tokens. Only dispatch after a full run.
+    if i >= 0 and i <= text.len - 16:
+      let n = min(2048, text.len - i) and not 15
+      var high = 0'u32
+      let count = int(scanPrefix16(addr text[i], uint32(n), high))
+      if count < n:
+        nonAscii = high != 0
+        return i + count
+      i += n
+      if i <= text.len - 128:
+        let run = scanUntil2OrBelowWith(max256, text, i, byte('"'), byte('\\'), 32'u8)
+        if run.stop >= i and run.stop <= text.len:
+          nonAscii = high != 0 or run.nonAscii
+          return run.stop
+      if high != 0: seen = highBits
+  elif declared(scan16):
     if text.len - i >= 32:
       var high = 0'u32
       while i >= 0 and i <= text.len - 16:

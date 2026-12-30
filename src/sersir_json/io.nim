@@ -126,7 +126,18 @@ proc stringToken(d: var Reader): Token {.raises: SerdeFailure.} =
           done = true
           closed = c == '"'
           break
-        if escaped: escaped = false
+        if escaped:
+          escaped = false
+          # After an escape the decoder validates the whole token. Look for
+          # nearby escapes before starting another scan of the buffer.
+          let start = i
+          while i >= 0 and i < buf.len and i - start < 8:
+            let next = buf[i]
+            if next < ' ' or next == '"': break
+            inc i
+            if next == '\\':
+              escaped = true
+              break
         else:
           result.plain = false
           escaped = true
@@ -353,15 +364,21 @@ proc add*(b: var Output; c: char) {.inline, raises: SerdeFailure.} =
   if b.buf.isOom or b.buf.len != before + 1: reject(outOfRange, "cannot grow stream buffer")
   if b.buf.len == chunk: b.drain()
 
+proc appendBlock(b: var Output; text: openArray[char]) {.inline, raises: SerdeFailure.} =
+  let expected = b.buf.len + text.len
+  b.buf.add text
+  if b.buf.isOom or b.buf.len != expected: reject(outOfRange, "cannot grow stream buffer")
+  if b.buf.len == chunk: b.drain()
+
 proc add*(b: var Output; text: openArray[char]) {.raises: SerdeFailure.} =
+  if text.len <= chunk - b.buf.len:
+    b.appendBlock(text)
+    return
   var first = 0
   while first < text.len:
     let last = min(text.len - first, chunk - b.buf.len) + first
-    let expected = b.buf.len + (last - first)
-    b.buf.add text.toOpenArray(first, last - 1)
-    if b.buf.isOom or b.buf.len != expected: reject(outOfRange, "cannot grow stream buffer")
+    b.appendBlock(text.toOpenArray(first, last - 1))
     first = last
-    if b.buf.len == chunk: b.drain()
 
 proc addInt*[I: int64|uint64](b: var Output; n: I) {.raises: SerdeFailure.} =
   var buf = default(NumBuffer)

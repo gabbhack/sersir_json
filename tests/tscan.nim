@@ -50,5 +50,15 @@ for split in [16, 17, 72, 73, 136, 137]:
 for split in [72, 73, 104, 105, 136, 137]:
   compare(repeat("a", 40) & "\x80" & repeat("b", split - 41) & "\"" & repeat("c", 128), 0)
 
+# A later token can fill the slice even if this run ends at the SIMD handoff.
+for n in [2047, 2048, 2049, 2063, 2064, 2065, 2175, 2176, 4095, 4096]:
+  let run = repeat("q", n)
+  let tail = repeat("\x80", 129)
+  for stop in ['"', '\\', '\0', '\x1f']:
+    compare("\x80" & run & $stop & tail, 1)
+    compare("x\x80" & run & $stop & tail, 1)
+    compare("x" & run & "\x80" & $stop & tail, 1)
+  compare(run & "\x80", 0)
+
 for remaining in 32 .. 39:
   compare("ab\"" & repeat(" ", remaining - 3), 0)
