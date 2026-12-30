@@ -1,11 +1,16 @@
 {.feature: "staticContracts".}
-import std/unicode
 import sersir/protocol
 when defined(sersirJsonSimdfony):
   when not defined(sersirJsonFastScan):
     {.error: "sersirJsonSimdfony requires sersirJsonFastScan".}
   elif defined(sersirJsonNoSimd):
     {.error: "sersirJsonSimdfony conflicts with sersirJsonNoSimd".}
+
+when defined(sersirJsonSimdfony) and defined(amd64) and not defined(nimNativeBackend):
+  from simdfony/utf8 import isValidUtf8
+else:
+  from std/unicode import validateUtf8
+  func isValidUtf8(text: openArray[char]): bool {.inline.} = validateUtf8(text) == -1
 
 when defined(sersirJsonFastScan):
   import sersir_json/fastscan
@@ -17,7 +22,7 @@ else:
 const TokenStops* = {' ', '\t', '\r', '\n', ',', ':', '[', ']', '{', '}', '"'}
 
 func checkUtf8*(text: openArray[char]) {.raises: SerdeFailure.} =
-  if validateUtf8(text) != -1: reject(invalidValue, "invalid UTF-8")
+  if not isValidUtf8(text): reject(invalidValue, "invalid UTF-8")
 
 when not defined(sersirJsonOwnedKeys):
   import sersir/keys

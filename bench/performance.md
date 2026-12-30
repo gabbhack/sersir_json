@@ -31,8 +31,9 @@ done
 ```
 
 Repeat in reverse order. Compare checksums and allocation counts before
-comparing times. Include `ascii/read`, `ascii/write` and `escape/stream-read`
-to see how long strings and frequent escapes affect the result.
+comparing times. Check `utf8/read`, `utf8/write` and `utf8/stream-read` for
+Unicode validation. Compare `ascii/read`, `ascii/write`, `escape/stream-read`
+and `rows/write` to see the effect on long runs, escapes and short fields.
 
 ## twitter.json
 

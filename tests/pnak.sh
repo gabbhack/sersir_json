@@ -13,7 +13,7 @@ printf 'requires "%s"\n' "$spec" > app.nimble
 case "$#:${1:-}" in
   0:) ;;
   1:--simdfony)
-    simdfony=4a28b1b6c0929b3953936d06d9653a7df3c1fbfb
+    simdfony=41906d22e0923a50e58cbc956f5c379c99953f00
     printf 'requires "https://github.com/gabbhack/simdfony#%s"\n' "$simdfony" >> app.nimble
     ;;
   *) echo "usage: $0 [--simdfony]" >&2; exit 2 ;;

@@ -34,8 +34,21 @@ for i in 0 .. 32:
   assert must(fromJson(source.toOpenArray(i, i + 9), string)) == "abcdefgh"
   assert rejected(fromJson(source.toOpenArray(i, i + 8), string)).kind == invalidSyntax
 
+# Split a four-byte sequence across 16-byte blocks at the UTF-8 threshold.
+for n in [63, 64, 65]:
+  let head = repeat("x", 47)
+  let tail = repeat("y", n - head.len - 4)
+  let value = head & "\xf4\x8f\xbf\xbf" & tail
+  checkText(value, "\"" & value & "\"")
+  for bad in [head & "\xf4\x90\x80\x80" & tail, repeat("x", n - 1) & "\xc2"]:
+    let wire = "\"" & bad & "\""
+    assert rejected(fromJson(wire, string)).kind == invalidValue
+    assert rejected(streamed(wire, string)).kind == invalidValue
+    assert rejected(toJson(bad)).kind == invalidValue
+    assert rejected(writeJson(newStringStream(), bad)).kind == invalidValue
+
 # The long writer path is selected by input length, before escaping.
-for n in [2047, 2048, 2049, 8192]:
+for n in [511, 512, 513, 2047, 2048, 2049, 8192]:
   let fill = repeat("x", n - 2)
   checkText(fill & " /", "\"" & fill & " /\"")
   checkText(fill & "λ", "\"" & fill & "λ\"")

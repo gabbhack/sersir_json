@@ -40,7 +40,7 @@ second key gives `duplicateField`. [Check the round trip](../examples/reading.ni
 | Process a large array one order at a time | [Blocking streams](architecture.md) |
 | Bound input or diagnose an error | [Stream limits](architecture.md#limit-a-json-stream) and [error paths](../examples/README.md) |
 | Write one order per line | [Reuse an output string](performance.md) |
-| Read or write long ASCII fields | [Try Simdfony on amd64 C](performance.md#use-simdfony-for-long-strings) |
+| Read or write long ASCII or Unicode fields | [Try Simdfony on amd64 C](performance.md#use-simdfony-for-long-strings) |
 
 ## Choose a string lifetime
 

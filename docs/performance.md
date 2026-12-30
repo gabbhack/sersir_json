@@ -35,14 +35,14 @@ for ownership and behavior after a failed write.
 
 ## Use Simdfony for long strings
 
-If you often read or write several KiB of plain ASCII in a single field, try
-Simdfony with the C backend on amd64. The default build needs no extra
-dependency.
+Try Simdfony on amd64 C if you read or write long ASCII or Unicode
+strings. It can speed up both delimiter searches and UTF-8 validation.
+The default build needs no extra dependency.
 
 Add this line to your application's `.nimble` file alongside `sersir_json`.
 
 ```nimble
-requires "https://github.com/gabbhack/simdfony#4a28b1b6c0929b3953936d06d9653a7df3c1fbfb"
+requires "https://github.com/gabbhack/simdfony#41906d22e0923a50e58cbc956f5c379c99953f00"
 ```
 
 Fetch the dependency and build your application with both flags.
@@ -57,11 +57,14 @@ nimony c -d:release -d:sersirJsonFastScan -d:sersirJsonSimdfony app.nim
   the current buffer, Simdfony scans the rest of the run. This applies
   to owned and borrowed strings, skipped values and blocking streams.
 - **Writing.** The writer already knows the length of each string and
-  dynamic key. At 2048 bytes or more it can use Simdfony immediately.
+  dynamic key. At 512 bytes or more it can use Simdfony immediately.
   After an escape it uses the same scanner as the reader.
+- **UTF-8.** Both paths use `isValidUtf8` for slices that need validation.
+  The pinned version uses SSE2 from 64 bytes and the standard validator
+  for shorter slices. This works independently of the scan thresholds.
 
-UTF-8 validation stays enabled. Native builds keep FastScan. The Simdfony
-flag conflicts with `-d:sersirJsonNoSimd`.
+Native builds keep FastScan and the standard UTF-8 validator. The
+Simdfony flag conflicts with `-d:sersirJsonNoSimd`.
 
 Compare your documents on the CPUs you deploy to. Short fields leave little
 work for Simdfony. Frequent escapes can slow down stream reads and writes.

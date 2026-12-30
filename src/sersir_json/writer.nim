@@ -172,7 +172,7 @@ func firstEscape(text: openArray[char]; nonAscii: var bool): int
     {.inline, ensures: result >= 0 and result <= text.len.} =
   when declared(scanUntil2OrBelowWith):
     # Only the writer knows the whole string length. Keep escape continuations on scanRun.
-    if text.len >= 2048:
+    if text.len >= 512:
       let run = scanUntil2OrBelowWith(max256, text, 0, byte('"'), byte('\\'), 32'u8)
       if run.stop >= 0 and run.stop <= text.len:
         nonAscii = run.nonAscii
@@ -244,8 +244,7 @@ proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragm
     raises: SerdeFailure.} =
   if fragment.len == 0: reject(invalidValue, "invalid UTF-8")
   s.finishItem(last = false)
-  let first = ord(int(index) == 0)
-  let key = fragment.toOpenArray(first, fragment.high)
+  let key = if int(index) == 0: fragment.toOpenArray(1, fragment.high) else: fragment.toOpenArray()
   when B is string:
     if key.len > MaxContainerLen - string(s.buf).len: reject(outOfRange, "JSON document too long")
   s.buf.add key

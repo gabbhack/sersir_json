@@ -106,8 +106,16 @@ only earlier bytes count. A large input can contain many short tokens,
 so the scanner waits for 2048 uninterrupted bytes before calling
 `scanUntil2OrBelowWith(max256, ...)` with at least 128 bytes left in the
 slice. It combines the two non-ASCII flags for UTF-8 validation.
-The [writer](../src/sersir_json/writer.nim) can skip this prefix on
-the first scan because it knows the input string length.
+The [writer](../src/sersir_json/writer.nim) knows the input string length
+and skips this prefix on the first scan at 512 bytes or more. Lowering
+the reader's threshold can add dispatch overhead when the closing quote
+is just past the prefix.
+
+The shared [UTF-8 check](../src/sersir_json/text.nim) passes complete
+slices to `simdfony/utf8.isValidUtf8`. The library chooses between SSE2
+and the standard validator. A stream token crossing a refill is assembled
+before validation, so a code point may span two reads. The adapter keeps
+the same `invalidValue` diagnostic on invalid input.
 
 The cap allows AVX2 on supported CPUs. Compare against FastScan alone on
 the target hardware. [Array benchmarks](shortstrings.nim) cover the
