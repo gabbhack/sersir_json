@@ -3,6 +3,7 @@
 import std/[parseutils, unicode]
 import sersir
 import sersir_json/text
+from sersir_json/escapetables import unescaped
 include boundary
 
 type
@@ -150,18 +151,6 @@ func unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
     code = 0x10000 + (code - 0xd800) * 1024 + (low - 0xdc00)
   elif code in 0xdc00 .. 0xdfff: reject(invalidSyntax, "unexpected low surrogate")
   result = Rune(code)
-
-func shortEscapes(): array[256, char] =
-  # Zero marks an invalid code. Unicode escapes are decoded separately.
-  result = default(array[256, char])
-  for c in ['"', '\\', '/']: result[ord(c)] = c
-  result[ord('t')] = '\t'
-  result[ord('n')] = '\n'
-  result[ord('r')] = '\r'
-  result[ord('b')] = '\b'
-  result[ord('f')] = '\f'
-
-const unescaped = shortEscapes()
 
 func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var int) {.raises: SerdeFailure.} =
   # Batch ordinary runs and short escapes, flushing only for Unicode escapes
