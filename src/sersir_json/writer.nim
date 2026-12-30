@@ -1,7 +1,7 @@
 {.feature: "staticContracts".}
 ## Text output for one message.
 import sersir_json/text
-from sersir_json/escapetables import escapeCodes, hexDigits
+from sersir_json/escapetables import escapeCodes
 import sersir
 include boundary
 
@@ -54,6 +54,8 @@ proc writeFloat*[B: FloatBuffer; F: SomeFloat](s: var JsonWriter[B]; x: F) {.rai
   when F is float32: s.buf.addFloat float32(x)
   else: s.buf.addFloat float64(x)
 
+include escapechars
+
 iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
   # Don't re-enter the word scanner after every consecutive escape.
   var i = first
@@ -84,8 +86,8 @@ func putEscape(dst: var EscapeBlock; pos: int; c: char): int
   if code == 'u':
     dst[pos + 2] = '0'
     dst[pos + 3] = '0'
-    dst[pos + 4] = hexDigits[ord(c) shr 4]
-    dst[pos + 5] = hexDigits[ord(c) and 15]
+    dst[pos + 4] = digits[ord(c) shr 4]
+    dst[pos + 5] = digits[ord(c) and 15]
     result = pos + 6
   else: result = pos + 2
 
