@@ -53,3 +53,29 @@ assert must(writeJsonArray(output, 2, sent, next)) == 5
 assert sent.count == 2 and output.data == "[1,2]"
 let failedWrite = rejected(writeJsonArray(newStringStream(), 3, stopped, next))
 assert failedWrite.path == "/2" and failedWrite.message == "stop write" and stopped.count == 2
+
+type NoRead = object
+type OpenArrayOnly = object
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[NoRead]): NoRead {.raises: SerdeFailure.} = NoRead()
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[OpenArrayOnly]): OpenArrayOnly {.raises: SerdeFailure.} =
+  discard d.openSeq()
+  result = OpenArrayOnly()
+
+template incomplete(text, T: untyped) {.untyped.} =
+  assert rejected(fromJson(text, T)).kind == invalidSyntax
+  assert rejected(fromJsonView(text, T)).kind == invalidSyntax
+  assert rejected(fromJsonBorrowed(text, T)).kind == invalidSyntax
+  assert rejected(readJson(newStringStream(text), T)).kind == invalidSyntax
+
+incomplete("", NoRead)
+incomplete(" \t", NoRead)
+incomplete("[", OpenArrayOnly)
+
+proc count[T](n: var int; item: sink T) {.raises: SerdeFailure.} = inc n
+
+var delivered = 0
+let unclosed = rejected(readJsonArray(newStringStream("[[]"), OpenArrayOnly, delivered, count[OpenArrayOnly]))
+assert unclosed.kind == invalidSyntax and unclosed.path == "/0" and delivered == 0
+let unread = rejected(readJsonArray(newStringStream("[1]"), NoRead, delivered, count[NoRead]))
+assert unread.kind == invalidSyntax and unread.path == "/0" and delivered == 0

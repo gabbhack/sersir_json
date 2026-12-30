@@ -29,6 +29,7 @@ proc more(d: var Reader; index: int; closing: char): bool {.raises: SerdeFailure
   if index >= d.limits.maxItems or d.limits.maxTotalItems == 0:
     reject(outOfRange, "container item limit exceeded")
   if index != 0: inc d.pos
+  if closing == '}' and d.peek() != '"': reject(invalidSyntax, "expected object key")
   dec d.limits.maxTotalItems
   result = true
 
@@ -71,3 +72,10 @@ proc skipValue*(d: var Reader) {.raises: SerdeFailure.} =
       inc i
     d.closeRecord()
   else: d.skipScalar()
+
+proc readDocument[T: Deserializable[Reader]](d: var Reader; t: typedesc[T]): T {.raises: SerdeFailure.} =
+  if d.peek() == '\0': reject(invalidSyntax, "expected a JSON value")
+  let value = deserialize(d, T)
+  if d.depth != 0: reject(invalidSyntax, "unfinished container")
+  d.finishRead()
+  result = ensureMove(value)

@@ -569,9 +569,7 @@ proc fromJson*[T: Deserializable[ViewReader]](input: openArray[char]; t: typedes
   ## Read owned values. Do not retain input or accept span requests.
   checkInput(input, limits)
   var d = ViewReader(input: input, limits: limits, mode: readOwned)
-  let value = deserialize(d, T)
-  d.finishRead()
-  result = ensureMove(value)
+  result = d.readDocument(T)
 
 proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedesc[T];
     copyEscapes = true; limits = DefaultDecodeLimits): T {.raises: SerdeFailure.} =
@@ -580,9 +578,7 @@ proc fromJsonView*[T: Deserializable[ViewReader]](input: sink string; t: typedes
   checkInput(input, limits)
   let backing = input
   var d = ViewReader(input: input, limits: limits, mode: readViews, backing: backing, copyEscapes: copyEscapes)
-  let value = deserialize(d, T)
-  d.finishRead()
-  result = ensureMove(value)
+  result = d.readDocument(T)
 
 # Select the library constructor before introducing the model's overloads.
 type Wrap[T] = proc(input: openArray[char]; value: sink T): Borrowed[T, char] {.nimcall.}
@@ -594,9 +590,7 @@ proc fromJsonBorrowed*[T: Deserializable[ViewReader]](input: openArray[char]; t:
   ## One input borrow. Resolve `TextSpan` fields with `doc[part]`.
   checkInput(input, limits)
   var d = ViewReader(input: input, limits: limits, mode: readSpans)
-  let value = deserialize(d, T)
-  d.finishRead()
-  result = document[T]()(input, ensureMove(value))
+  result = document[T]()(input, d.readDocument(T))
 
 proc borrowJsonString*(input: openArray[char]; limits = DefaultDecodeLimits): openArray[char] {.readonlyView,
     raises: SerdeFailure.} =

@@ -61,7 +61,13 @@ second key gives `duplicateField`. [Check the round trip](../examples/reading.ni
 | Native sum | One [constructor key and its payload](models.md) by default |
 
 The parser rejects comments, trailing commas, extra input, invalid Unicode,
-integer overflow and non-finite floats.
+integer overflow and non-finite floats. An unquoted object key produces
+`invalidSyntax`. A valid JSON value of the wrong type produces `wrongType`.
+
+A custom reader must consume a complete value and close every container
+it opens. Empty or whitespace-only input produces `invalidSyntax`. When
+reading a streamed array, the adapter checks for a missing read or an
+unfinished container before passing the item to the consumer.
 
 A [custom codec](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/codecs.md)
 must emit exactly one complete value per call. An empty value, a second
