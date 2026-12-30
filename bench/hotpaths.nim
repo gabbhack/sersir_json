@@ -11,6 +11,7 @@ type
   Batch = array[32, Row]
   Integers = array[128, int64]
   Decimals = array[128, float64]
+  Singles = array[128, float32]
 
 var
   rows {.threadvar.}: Batch
@@ -51,6 +52,7 @@ operation(skipRows, fromJson(skipped, Row).id)
 operation(readInts, int(fromJson(intsWire, Integers)[127]))
 operation(writeInts, toJson(ints).len)
 operation(readFloats, int(fromJson(floatWire, Decimals)[127] * 8.0))
+operation(readSingles, int(fromJson(floatWire, Singles)[127] * 8.0'f32))
 operation(writeFloats, toJson(decimals).len)
 operation(readText, fromJson(wire, string).len)
 operation(streamText, readJson(newStringStream(wire), string).len)
@@ -78,6 +80,13 @@ try:
   measure("int64/write", 1200, writeInts)
   measure("float64/read", 600, readFloats, noAlloc = true)
   measure("float64/write", 600, writeFloats)
+  # Exercise the exact-operand boundary separately from the short decimals.
+  floatWire = "[" & repeat("-3.141592653589793,", 127) & "-3.141592653589793]"
+  if fromJson(floatWire, Decimals)[127] != -3.141592653589793: panic "bad double"
+  measure("float64/16-digits", 600, readFloats, noAlloc = true)
+  floatWire = "[" & repeat("-123456.78,", 127) & "-123456.78]"
+  if fromJson(floatWire, Singles)[127] != -123456.78'f32: panic "bad single"
+  measure("float32/8-digits", 600, readSingles, noAlloc = true)
   strings("ascii", repeat("abcdefgh", 1024), 500)
   strings("utf8", repeat("Привет 🌍", 256), 300)
   strings("sparse", "\n" & repeat("abcdefgh", 512) & "\t", 300)

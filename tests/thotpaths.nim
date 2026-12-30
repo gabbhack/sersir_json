@@ -120,12 +120,17 @@ for wire in ["-", "-01", "00", "1.", "12345678e-", "-0.e1", "1844674407370955161
 for wire in ["12345678.0", "18446744073709551616e1"]:
   assert rejected(fromJson(wire, uint64)).kind == wrongType
 for wire in ["-0", "-0.0", "1.234567", "9999999", "99999999", "0.00000000000001", "999999999999999",
-    "-3.141592653589793", "-9007199254740993", "1.40129846e-45", "1.234567890123456789e+12"]:
+    "16777216", "16777217", "-167772.15", "0.0000000001", "0.00000000001", "-3.141592653589793",
+    "9007199254740992", "-9007199254740993", "-0.000000000000000000", "0.000000000000000001",
+    "0.0000000000000000001", "18446744073709551616.0", "184467440737095516.16", "1.40129846e-45",
+    "1.234567890123456789e+12"]:
   var f = 0'f32
   var g = 0'f64
   assert parseFloat(wire, f) == wire.len and parseFloat(wire, g) == wire.len
   assert cast[uint32](must(fromJson(wire, float32))) == cast[uint32](f)
   assert cast[uint64](must(fromJson(wire, float64))) == cast[uint64](g)
+  assert cast[uint32](must(streamed(wire, float32))) == cast[uint32](f)
+  assert cast[uint64](must(streamed(wire, float64))) == cast[uint64](g)
 
 # A high byte after an escape, including an escaped run crossing the block
 # boundary, must not bypass validation even when the prefix is all ASCII.
@@ -174,3 +179,12 @@ template checkBlocks(number: untyped) =
 
 checkBlocks(high(uint64))
 checkBlocks(-1.2345678901234567e-120)
+
+# An exact fit drains once. Only the remaining bytes start a new block.
+for n in [0, 4093, 4094, 4095, 4096, 8190]:
+  let value = repeat("a", n)
+  let stream = Recorder(writeDataImpl: record)
+  assert must(writeJson(stream, value)) == n + 2
+  assert stream.bytes == "\"" & value & "\""
+  if n + 2 <= 4096: assert stream.writes == @[n + 2]
+  else: assert stream.writes == @[4096, n + 2 - 4096]

@@ -55,6 +55,13 @@ proc writeFloat*[B: FloatBuffer; F: SomeFloat](s: var JsonWriter[B]; x: F) {.rai
 
 include escapechars
 
+func escapeTable(): array[256, char] =
+  result = default(array[256, char])
+  for i in 0 .. 31: result[i] = escapeCode(char(i))
+  for c in ['"', '\\']: result[ord(c)] = escapeCode(c)
+
+const escapeCodes = escapeTable()
+
 iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
   # Don't re-enter the word scanner after every consecutive escape.
   var i = first
@@ -64,7 +71,7 @@ iterator escapes(text: openArray[char]; first: int; nonAscii: var bool): int =
     let run = i
     while i >= 0 and i < text.len:
       let c = text[i]
-      if c < ' ' or c == '"' or c == '\\': break
+      if escapeCodes[ord(c)] != '\0': break
       if c >= '\x80': nonAscii = true
       inc i
       if i - run == 8:
@@ -79,7 +86,7 @@ type EscapeBlock = array[256, char]
 
 func putEscape(dst: var EscapeBlock; pos: int; c: char): int
     {.inline, requires: pos >= 0 and pos <= 250, ensures: result >= 2 and result <= 256.} =
-  let code = escapeCode(c)
+  let code = escapeCodes[ord(c)]
   dst[pos] = '\\'
   dst[pos + 1] = code
   if code == 'u':
@@ -136,7 +143,7 @@ proc appendQuotedString(buf: var string; text: openArray[char]; first: int; comm
   var nonAscii = high
   for i in escapes(text, first, nonAscii):
     if i < 0 or i >= text.len: reject(outOfRange, "invalid escape offset")
-    case escapeCode(text[i])
+    case escapeCodes[ord(text[i])]
     of 'u': size += 5
     else: inc size
     if size > MaxContainerLen: reject(outOfRange, "JSON string too long")
