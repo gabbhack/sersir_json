@@ -10,6 +10,9 @@ type
     id: int
     ok: bool
 
+  Strict {.serde(denyUnknownFields).} = object
+    id: int
+
   Recipient = object
     case
     of ChatNumber: number: int64
@@ -20,6 +23,19 @@ proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.
   of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
   of vkString: result = Recipient.Channel(username: deserialize(d, string))
   else: reject(wrongType, "expected chat ID or username")
+
+proc rejectedKeyCost(length: int): int =
+  let wire = "{\"\\u0061" & repeat("a", length) & "\":0}"
+  let before = allocations()
+  try:
+    discard fromJson(wire, Strict, DecodeLimits(maxStringBytes: 16))
+    panic "accepted oversized key"
+  except SerdeFailure as failure:
+    if diagnostic(failure).kind != outOfRange: panic "wrong key limit error"
+  result = allocations() - before
+
+if rejectedKeyCost(200 * 1024) != rejectedKeyCost(16):
+  panic "allocated beyond the escaped key budget"
 
 let input = "{" & repeat("\"this-is-an-unknown-key-longer-than-inline-storage\":[1],", 8) & "\"id\":42,\"ok\":true}"
 try:

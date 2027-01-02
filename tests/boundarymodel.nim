@@ -1,6 +1,7 @@
 ## Only the types are imported by the caller. The codec must be found by
 ## argument-dependent lookup; the complete-message decoys must not be.
 import sersir
+from sersir_json/writer import JsonWriter
 
 type Reading* = distinct int
 
@@ -37,3 +38,4 @@ proc borrowed*(input: openArray[char]; value: Reading): Borrowed[Reading, char] 
   panic "captured borrowed"
 proc borrowed*[E, T](input: openArray[char]; value: Reading): Borrowed[Reading, char] =
   panic "captured generic borrowed"
+proc reuse*(s: var JsonWriter[string]; output: var string; x: Reading) = panic "captured reuse"

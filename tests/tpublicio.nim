@@ -22,3 +22,6 @@ except SerdeFailure as failure: panic diagnostic(failure).message
 
 when declared(closed) or declared(Result) or declared(Ok) or declared(Err):
   {.error: "unexpected internal or result export".}
+
+when declared(io.openSeq) or declared(io.add) or declared(io.addInt) or declared(io.addFloat):
+  {.error: "unexpected stream implementation export".}

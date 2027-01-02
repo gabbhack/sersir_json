@@ -1,7 +1,8 @@
 ## Run in a separate process with a one MiB recoverable heap. The destination
 ## has room for the whole message before the producer consumes the free heap.
 import std/[streams, strutils]
-import sersir, sersir_json/io
+import sersir, sersir_json, sersir_json/io
+from sersir_json/writer import JsonWriter, writeString
 
 type Pressure = object
   held: array[300, string]
@@ -79,19 +80,73 @@ proc checkReservation() =
   var p = default(Pressure)
   let output = newStringStream()
   let doc = borrowed("7", 7)
+  let input = newStringStream("7")
+  var numbers = newSeq[int](100)
+  for i in 0 ..< numbers.len: numbers[i] = i
+  var dest = newStringOfCap(32)
   p.fill(0)
-  template refused(call: int) =
+  p.fill(0, 512)
+  p.fill(0, 32)
+  template refused(call: untyped) =
     try:
-      discard call
+      call
       panic "reported success after failed buffer reservation"
     except SerdeFailure as failure:
       if diagnostic(failure).kind != outOfRange: panic "unexpected error"
-  refused(writeJson(output, 7))
-  refused(writeJson(output, doc))
-  refused(writeJsonArray(output, 1, p, produce))
+  refused: discard toJson(numbers)
+  refused(toJsonInto(dest, numbers))
+  if dest.len != 0: panic "exposed partial JSON"
+  refused: discard readJson(input, int)
+  refused: discard writeJson(output, 7)
+  refused: discard writeJson(output, doc)
+  refused: discard writeJsonArray(output, 1, p, produce)
   if p.called or output.data.len != 0: panic "output started without a buffer"
+
+template checkRead(data: string; T: untyped) {.untyped.} =
+  block:
+    let text = data
+    let input = newStringStream(text)
+    var p = default(Pressure)
+    # Leave room for one refill buffer but no second large allocation.
+    p.fill(16384)
+    p.fill(8192 + 512, 256)
+    try:
+      discard readJson(input, T)
+      panic "accepted truncated stream token"
+    except SerdeFailure as failure:
+      if diagnostic(failure).kind != outOfRange: panic "wrong read error"
+    try:
+      if input.getPosition() != min(text.len, 4096): panic "expected failure during first chunk"
+    except: panic "failed to read stream position"
+
+type Row {.serde.} = object
+  id: int
+
+type Rejected = object
+  text: string
+
+proc serialize(s: var JsonWriter[string]; x: Rejected) {.raises: SerdeFailure.} =
+  s.writeString(x.text)
+  reject(invalidValue, s.buf)
+
+proc checkSharedBuffer() =
+  # The exception keeps the buffer alive, leaving no room for a copy on clear.
+  let value = Rejected(text: repeat("a", 400_000))
+  var output = ""
+  try:
+    toJsonInto(output, value)
+    panic "expected codec failure"
+  except SerdeFailure as failure:
+    let error = diagnostic(failure)
+    if error.kind != invalidValue or error.message.len != value.text.len + 2: panic "lost codec failure"
+    if output.len != 0: panic "exposed failed buffer"
 
 checkBaseline()
 checkDrain()
 checkFloat()
+checkRead(repeat("1", 5000), int)
+checkRead("\"" & repeat("a", 5000) & "\"", string)
+checkRead("\"" & repeat("a", 1024) & "\\nend\"", string)
+checkRead("{\"other\":" & repeat(" ", 4096) & "0,\"id\":1}", Row)
 checkReservation()
+checkSharedBuffer()

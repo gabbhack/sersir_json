@@ -75,7 +75,8 @@ Output: `{"orderId":731,"dispatched":true}`
   borrow spans. Use a `readChars` callback to inspect a string within
   one call and return an independent result.
 - **Failures.** Both writers return the number of bytes sent. A transport
-  failure raises `ioFailure`. Earlier callbacks may already have run
+  failure raises `ioFailure`. A failed stream buffer allocation or token
+  spill raises `outOfRange`. Earlier callbacks may already have run
   and a failed write can leave partial output.
 
 ## Limit a JSON stream
@@ -101,6 +102,6 @@ The reader may probe one extra byte for EOF. Remove the space and
 the read succeeds. A limit can fail before the parser discovers
 a later syntax error.
 
-Use [item limits](https://github.com/gabbhack/sersir/blob/5b3984ab14894e2879903ced3c46c3feb0b72852/docs/limits.md#bound-a-decode)
+Use [item limits](https://github.com/gabbhack/sersir/blob/3df11abb53214a7825e2b059308e8761a2c6d20c/docs/limits.md#bound-a-decode)
 for byte arrays. JSON has no native binary payload. For strings, compare
 the raw input with the [length after decoding escapes](../examples/diagnostics.nim).

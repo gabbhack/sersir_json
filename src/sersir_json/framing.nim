@@ -15,9 +15,9 @@ proc peekKind*(d: var Reader): ValueKind {.raises: SerdeFailure.} =
   else: reject(invalidSyntax, "expected a JSON value")
 
 proc enter(d: var Reader; c: char) {.raises: SerdeFailure.} =
-  if d.depth >= min(128, d.limits.maxDepth): reject(outOfRange, "container depth exceeded")
   let got = d.peek()
   if got != c: d.unexpectedValue(got, "expected " & $c)
+  if d.depth >= min(128, d.limits.maxDepth): reject(outOfRange, "container depth exceeded")
   inc d.pos
   inc d.depth
 
