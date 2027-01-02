@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.2
 
+- Report `invalidSyntax` for unquoted object keys and incomplete reads by
+  custom codecs. Check each streamed array item before delivering it to
+  the consumer.
 - Speed up reading and writing strings with frequent escapes, writing short
   fragments to streams and parsing more decimals with exact operands.
   These changes also apply to the default build.
