@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-rc.3
+
+- Enforce `maxStringBytes` while decoding escaped object keys, including
+  keys passed to unknown-field handlers.
+- Report `outOfRange` when a document or stream buffer cannot grow.
+  Keep `toJsonInto` output empty on failure, even when a custom codec
+  retains the buffer in its error message.
+- Check the next token before the depth limit and keep mutable token
+  readers compatible with Nimony `07234cbd`.
+- Import [stream operations](docs/architecture.md) from `sersir_json/io`.
+  Internal buffer hooks are no longer exported by that module.
+
 ## 1.0.0-rc.2
 
 - Report `invalidSyntax` for unquoted object keys and incomplete reads by

@@ -32,7 +32,7 @@ except SerdeFailure as failure:
 ```
 
 For inputs too large to keep as a sequence, [process one item at a
-time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/5b3984ab14894e2879903ced3c46c3feb0b72852/docs/ownership.md#reuse-a-writer-buffer)
+time](architecture.md#process-an-array). See the [buffer contract](https://github.com/gabbhack/sersir/blob/3df11abb53214a7825e2b059308e8761a2c6d20c/docs/ownership.md#reuse-a-writer-buffer)
 for ownership and behavior after a failed write.
 
 ## Use Simdfony for long strings
