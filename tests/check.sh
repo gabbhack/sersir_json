@@ -20,8 +20,13 @@ for test in tests/t*.nim; do
   done
 done
 
-# Isolate the small, recoverable heap from the rest of the suite.
 if [ "${1:-}" != --check-only ]; then
+  for flag in sersirJsonFastScan sersirJsonOwnedKeys; do
+    echo "tests/tmutations.nim ($flag)"
+    run c -d:release -d:"$flag" -r tests/tmutations.nim
+  done
+
+  # Isolate the small, recoverable heap from the rest of the suite.
   echo tests/streamheap.nim
   for backend in c n; do
     "$compiler" --silentMake --path:"$PWD/src" --path:"${SERSIR:-../sersir}/src" \

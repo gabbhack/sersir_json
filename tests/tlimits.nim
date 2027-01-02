@@ -21,6 +21,11 @@ limited(fromJson(wire, Row, DecodeLimits(maxStringBytes: 1)), "/x")
 limited(fromJson(wire, Row, DecodeLimits(maxStringBytes: 0)))
 limited(fromJson("[[]]", seq[seq[int]], DecodeLimits(maxDepth: 1)), "/0")
 assert rejected(fromJson("0", int, DecodeLimits(maxDepth: -1))).kind == invalidValue
+let flat = DecodeLimits(maxDepth: 0)
+for text in ["garbage", "true", "[]"]:
+  let expected = if text == "garbage": invalidSyntax elif text == "true": wrongType else: outOfRange
+  assert rejected(fromJson(text, seq[int], flat)).kind == expected
+  assert rejected(readJson(newStringStream(text), seq[int], flat)).kind == expected
 let zero = DecodeLimits(maxItems: 0, maxStringBytes: 0, maxTotalItems: 0)
 assert must(fromJson("[]", seq[int], zero)).len == 0
 assert must(fromJson("\"\"", string, zero)).len == 0

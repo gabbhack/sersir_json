@@ -287,7 +287,6 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
     var c = d.input[d.pos]
     inc d.pos
     if c == '\\' or c == '"':
-      remaining.countBytes(d.pos - start - 1)
       if high:
         checkUtf8(d.input.toOpenArray(start, d.pos - 2))
         high = false
@@ -308,14 +307,12 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
         continue
       c = unescaped[ord(code)]
       if c == '\0': reject(invalidSyntax, "invalid escape")
-      remaining.countBytes(1)
       start = d.pos
     elif c < ' ':
-      remaining.countBytes(d.pos - start - 1)
       reject(invalidSyntax, "unescaped control character")
     elif c >= '\x80': high = true
+    remaining.countBytes(1)
     emitByte(c)
-  remaining.countBytes(d.pos - start)
   reject(invalidSyntax, "unterminated string")
 
 func copySlice(dest: var array[KeyStackSize, char]; src: openArray[char]; first, count: int) {.inline.} =
@@ -491,7 +488,7 @@ func checkInput(input: openArray[char]; limits: DecodeLimits) {.raises: SerdeFai
   limits.checkLimits()
   if input.len > limits.maxInputBytes: reject(outOfRange, "input byte limit exceeded")
 
-func tokenReader(input: openArray[char]; limits: DecodeLimits): ViewReader {.inline.} =
+template tokenReader(input: openArray[char]; limits: DecodeLimits): ViewReader =
   ViewReader(input: input, limits: limits, mode: readOwned)
 
 func parseStringTokenInto*(input: openArray[char]; limits: DecodeLimits;

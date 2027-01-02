@@ -36,7 +36,8 @@ jobs:
       - name: Check adapter-first Pnak installation
         if: matrix.mode == 'standard' && (github.event_name == 'pull_request' || github.event_name == 'push')
         run: sersir_json/tests/pnak.sh
-      - if: matrix.mode == 'standard'
+      - name: Run the suite and compare one-byte reads with FastScan and OwnedKeys
+        if: matrix.mode == 'standard'
         run: sersir/tools/ci.sh test sersir_json
       - name: Check optional Simdfony reader and writer via Pnak
         if: matrix.mode == 'simdfony'

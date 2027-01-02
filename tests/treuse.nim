@@ -24,13 +24,21 @@ try:
   toJsonInto(output, false)
   assert output == "false" and snapshot == input
 
+  output = newStringOfCap(128)
+  let reserved = output.capacity
   try:
     toJsonInto(output, Row(items: @[Reading(8), Reading(0)]))
     panic "expected write failure"
   except SerdeFailure as failure:
     let error = diagnostic(failure)
     assert error.kind == invalidValue and error.path == "/items/1"
-    assert output.len == 0
+    assert output.len == 0 and output.capacity == reserved
+  try:
+    toJsonInto(output, sersir.borrowed(input, Reading(0)))
+    panic "expected borrowed write failure"
+  except SerdeFailure as failure:
+    assert diagnostic(failure).kind == invalidValue
+    assert output.len == 0 and output.capacity == reserved
   toJsonInto(output, label)
   assert output == toJson(label)
 except SerdeFailure as failure: panic diagnostic(failure).message

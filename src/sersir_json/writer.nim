@@ -36,23 +36,32 @@ func finishItem[B](s: var JsonWriter[B]; last: bool) {.inline, raises: SerdeFail
   if last: dec s.depth
   else: s.state = wantValue
 
+func checkGrowth[B](buf: B) {.inline, raises: SerdeFailure.} =
+  # The next append can overwrite the allocation failure marker.
+  when B is string:
+    if string(buf).isOom: reject(outOfRange, "cannot grow JSON buffer")
+
 proc writeBool*[B: JsonBuffer](s: var JsonWriter[B]; x: bool) {.raises: SerdeFailure.} =
   s.startValue()
   s.buf.add(if x: "true" else: "false")
+  checkGrowth(s.buf)
 
 proc writeInt*[B: IntegerBuffer[int64]](s: var JsonWriter[B]; x: int64) {.raises: SerdeFailure.} =
   s.startValue()
   s.buf.addInt x
+  checkGrowth(s.buf)
 
 proc writeUInt*[B: IntegerBuffer[uint64]](s: var JsonWriter[B]; x: uint64) {.raises: SerdeFailure.} =
   s.startValue()
   s.buf.addInt x
+  checkGrowth(s.buf)
 
 proc writeFloat*[B: FloatBuffer; F: SomeFloat](s: var JsonWriter[B]; x: F) {.raises: SerdeFailure.} =
   if not (float64(x) > NegInf and float64(x) < Inf): reject(invalidValue, "non-finite float")
   s.startValue()
   when F is float32: s.buf.addFloat float32(x)
   else: s.buf.addFloat float64(x)
+  checkGrowth(s.buf)
 
 include escapechars
 
@@ -203,12 +212,14 @@ proc writePresence*[B: JsonBuffer](s: var JsonWriter[B]; present: bool) {.raises
   s.startValue()
   if present: s.state = pendingSome
   else: s.buf.add "null"
+  checkGrowth(s.buf)
 
-func reserveRoot(buf: var string; count, perItem: int) {.inline, requires: perItem > 0.} =
+func reserveRoot(buf: var string; count, perItem: int) {.inline, raises: SerdeFailure, requires: perItem > 0.} =
   # Only seed a top-level container that normally exceeds inline capacity.
   # Cap estimates to avoid large speculative allocations and keep reused buffers.
   if buf.len == 0 and buf.capacity == capacity(""):
     buf = newStringOfCap(min(count, 4096 div perItem) * perItem)
+    checkGrowth(buf)
 
 proc beginSeq*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
   s.startValue()
@@ -216,12 +227,15 @@ proc beginSeq*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeF
   when B is string:
     if count >= 8: reserveRoot(string(s.buf), count, 8)
   s.buf.add '['
+  checkGrowth(s.buf)
 proc writeElement*[B: JsonBuffer](s: var JsonWriter[B]; index: ElementPosition) {.raises: SerdeFailure.} =
   s.finishItem(last = false)
   if int(index) != 0: s.buf.add ','
+  checkGrowth(s.buf)
 proc endSeq*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} =
   s.finishItem(last = true)
   s.buf.add ']'
+  checkGrowth(s.buf)
 
 proc beginRecord*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: SerdeFailure.} =
   s.startValue()
@@ -229,6 +243,7 @@ proc beginRecord*[B: JsonBuffer](s: var JsonWriter[B]; count: int) {.raises: Ser
   when B is string:
     if count >= 3: reserveRoot(string(s.buf), count, 32)
   s.buf.add '{'
+  checkGrowth(s.buf)
 proc writeField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; name: string) {.raises: SerdeFailure.} =
   s.quoted(name, int(index) != 0, true)
 
@@ -242,8 +257,7 @@ proc appendKey[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; fragm
   when B is string:
     if key.len > MaxContainerLen - string(s.buf).len: reject(outOfRange, "JSON document too long")
   s.buf.add key
-  when B is string:
-    if string(s.buf).isOom: reject(outOfRange, "cannot grow JSON buffer")
+  checkGrowth(s.buf)
 
 template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPosition; name: static[string]) =
   ## Prequote a schema literal, omitting the comma only at runtime index zero.
@@ -252,6 +266,7 @@ template writeStaticField*[B: JsonBuffer](s: var JsonWriter[B]; index: RecordPos
 proc endRecord*[B: JsonBuffer](s: var JsonWriter[B]) {.raises: SerdeFailure.} =
   s.finishItem(last = true)
   s.buf.add '}'
+  checkGrowth(s.buf)
 func recordMode*[B](s: JsonWriter[B]): NamedLayout = NamedLayout()
 
 func writer*[B](buf: sink B): JsonWriter[B] = JsonWriter[B](bound: false, buf: buf)
@@ -267,6 +282,7 @@ func finishValue*[B](s: var JsonWriter[B]) {.inline, raises: SerdeFailure.} =
 
 func finishWrite*(s: var JsonWriter[string]): string {.raises: SerdeFailure.} =
   s.finishValue()
+  checkGrowth(s.buf)
   result = move(s.buf)
 
 proc toJson*[T: Serializable[JsonWriter[string]]](value: T): string {.raises: SerdeFailure.} =
@@ -281,21 +297,25 @@ proc toJson*[T: Serializable[JsonWriter[string]]](doc: Borrowed[T, char]): strin
   serialize(s, doc.value)
   result = s.finishWrite()
 
-func reuse(s: var JsonWriter[string]; output: var string) =
-  output.setLen(0)
+template reuse(s: var JsonWriter[string]; output: var string; body: void) =
   swap(s.buf, output)
+  try:
+    s.buf.setLen(0)
+    checkGrowth(s.buf)
+    body
+    output = s.finishWrite()
+  except SerdeFailure as failure:
+    s.buf.setLen(0)
+    swap(s.buf, output)
+    raise failure
 
 proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value: T) {.raises: SerdeFailure.} =
   ## Overwrite a separate string with compact JSON. On failure the string is empty.
   var s = writer("")
-  s.reuse(output)
-  serialize(s, value)
-  output = s.finishWrite()
+  s.reuse(output): serialize(s, value)
 
 proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; doc: Borrowed[T, char])
     {.raises: SerdeFailure.} =
   ## Resolve `TextSpan` fields against `doc.source` while writing to a separate string.
   var s = writer(doc.source, "")
-  s.reuse(output)
-  serialize(s, doc.value)
-  output = s.finishWrite()
+  s.reuse(output): serialize(s, doc.value)

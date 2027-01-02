@@ -1,7 +1,7 @@
 ## Run in a separate process with a one MiB recoverable heap. The destination
 ## has room for the whole message before the producer consumes the free heap.
 import std/[streams, strutils]
-import sersir, sersir_json/io
+import sersir, sersir_json, sersir_json/io
 
 type Pressure = object
   held: array[300, string]
@@ -79,19 +79,46 @@ proc checkReservation() =
   var p = default(Pressure)
   let output = newStringStream()
   let doc = borrowed("7", 7)
+  let input = newStringStream("7")
+  var numbers = newSeq[int](100)
+  for i in 0 ..< numbers.len: numbers[i] = i
+  var dest = newStringOfCap(32)
   p.fill(0)
-  template refused(call: int) =
+  p.fill(0, 512)
+  p.fill(0, 32)
+  template refused(call: untyped) =
     try:
-      discard call
+      call
       panic "reported success after failed buffer reservation"
     except SerdeFailure as failure:
       if diagnostic(failure).kind != outOfRange: panic "unexpected error"
-  refused(writeJson(output, 7))
-  refused(writeJson(output, doc))
-  refused(writeJsonArray(output, 1, p, produce))
+  refused: discard toJson(numbers)
+  refused(toJsonInto(dest, numbers))
+  if dest.len != 0: panic "exposed partial JSON"
+  refused: discard readJson(input, int)
+  refused: discard writeJson(output, 7)
+  refused: discard writeJson(output, doc)
+  refused: discard writeJsonArray(output, 1, p, produce)
   if p.called or output.data.len != 0: panic "output started without a buffer"
+
+proc checkScratch(text: string; quoted: bool) =
+  let input = newStringStream(text)
+  var p = default(Pressure)
+  p.fill(16384)
+  p.fill(8192 + 512, 256)
+  try:
+    if quoted: discard readJson(input, string)
+    else: discard readJson(input, int)
+    panic "accepted truncated stream token"
+  except SerdeFailure as failure:
+    if diagnostic(failure).kind != outOfRange: panic "wrong scratch error"
+  try:
+    if input.getPosition() != 4096: panic "expected failure on first spill"
+  except: panic "failed to read stream position"
 
 checkBaseline()
 checkDrain()
 checkFloat()
+checkScratch(repeat("1", 5000), false)
+checkScratch("\"" & repeat("a", 5000) & "\"", true)
 checkReservation()
