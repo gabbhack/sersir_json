@@ -101,6 +101,6 @@ The reader may probe one extra byte for EOF. Remove the space and
 the read succeeds. A limit can fail before the parser discovers
 a later syntax error.
 
-Use [item limits](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/limits.md#bound-a-decode)
+Use [item limits](https://github.com/gabbhack/sersir/blob/5b3984ab14894e2879903ced3c46c3feb0b72852/docs/limits.md#bound-a-decode)
 for byte arrays. JSON has no native binary payload. For strings, compare
 the raw input with the [length after decoding escapes](../examples/diagnostics.nim).

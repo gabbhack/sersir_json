@@ -31,7 +31,7 @@ except SerdeFailure as failure:
 Output: `Ship order 731 to Portland`
 
 A missing city gives `missingField` at `/shipTo/city`. To reject `country`,
-set [`denyUnknownFields`](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/annotations.md#unknown-keys)
+set [`denyUnknownFields`](https://github.com/gabbhack/sersir/blob/5b3984ab14894e2879903ced3c46c3feb0b72852/docs/annotations.md#unknown-keys)
 on `Address`. Setting it on `Order` only checks the top-level keys.
 
 ## Handle a delivery update
@@ -64,5 +64,5 @@ except SerdeFailure as failure:
 Output: `Track PK731`
 
 For a pending shipment, try `{"Pending":{}}`. If the service puts
-`"state":"Shipped"` beside `tracking`, choose a [named layout](https://github.com/gabbhack/sersir/blob/64c126ab8d16b4ae1adf5ace8e842cd4d8725036/docs/models.md#choose-a-named-sum-layout)
+`"state":"Shipped"` beside `tracking`, choose a [named layout](https://github.com/gabbhack/sersir/blob/5b3984ab14894e2879903ced3c46c3feb0b72852/docs/models.md#choose-a-named-sum-layout)
 that matches the order of the fields.
