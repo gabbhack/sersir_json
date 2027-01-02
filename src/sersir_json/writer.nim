@@ -306,7 +306,8 @@ template reuse(s: var JsonWriter[string]; output: var string; body: void) =
     output = s.finishWrite()
   except SerdeFailure as failure:
     s.buf.setLen(0)
-    swap(s.buf, output)
+    # Clearing a buffer shared with the exception can itself run out of memory.
+    if s.buf.len == 0: swap(s.buf, output)
     raise failure
 
 proc toJsonInto*[T: Serializable[JsonWriter[string]]](output: var string; value: T) {.raises: SerdeFailure.} =

@@ -4,6 +4,8 @@
 
 Send each order as a separate JSON document. Allocate one destination
 before the loop. `toJsonInto` replaces its contents on every call.
+On failure the destination is empty. If a custom codec keeps the buffer
+in its error message, the next write may need a new allocation.
 
 ```nim
 import sersir, sersir_json

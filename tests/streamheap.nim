@@ -2,6 +2,7 @@
 ## has room for the whole message before the producer consumes the free heap.
 import std/[streams, strutils]
 import sersir, sersir_json, sersir_json/io
+from sersir_json/writer import JsonWriter, writeString
 
 type Pressure = object
   held: array[300, string]
@@ -121,6 +122,25 @@ template checkRead(data: string; T: untyped) {.untyped.} =
 type Row {.serde.} = object
   id: int
 
+type Rejected = object
+  text: string
+
+proc serialize(s: var JsonWriter[string]; x: Rejected) {.raises: SerdeFailure.} =
+  s.writeString(x.text)
+  reject(invalidValue, s.buf)
+
+proc checkSharedBuffer() =
+  # The exception keeps the buffer alive, leaving no room for a copy on clear.
+  let value = Rejected(text: repeat("a", 400_000))
+  var output = ""
+  try:
+    toJsonInto(output, value)
+    panic "expected codec failure"
+  except SerdeFailure as failure:
+    let error = diagnostic(failure)
+    if error.kind != invalidValue or error.message.len != value.text.len + 2: panic "lost codec failure"
+    if output.len != 0: panic "exposed failed buffer"
+
 checkBaseline()
 checkDrain()
 checkFloat()
@@ -129,3 +149,4 @@ checkRead("\"" & repeat("a", 5000) & "\"", string)
 checkRead("\"" & repeat("a", 1024) & "\\nend\"", string)
 checkRead("{\"other\":" & repeat(" ", 4096) & "0,\"id\":1}", Row)
 checkReservation()
+checkSharedBuffer()
