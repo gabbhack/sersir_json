@@ -34,6 +34,9 @@ limited(fromJson(deep, Row, DecodeLimits(maxDepth: 999)), "/y")
 
 let one = DecodeLimits(maxStringBytes: 1)
 let escaped = "\"\\u0061\""
+let marker = "\"" & "\\nD^OOM\\u0000" & "\""
+assert must(fromJson(marker, string)) == "\nD^OOM\0"
+assert must(readJson(newStringStream(marker), string)) == "\nD^OOM\0"
 let mixed = "\"a\\uD83C\\uDF0D\""
 assert must(fromJson(escaped, string, one)) == "a"
 assert must(readJson(newStringStream(escaped), string, one)) == "a"

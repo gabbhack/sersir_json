@@ -152,13 +152,19 @@ func unicodeEscape(d: var ViewReader): Rune {.raises: SerdeFailure.} =
   elif code in 0xdc00 .. 0xdfff: reject(invalidSyntax, "unexpected low surrogate")
   result = Rune(code)
 
+func addDecoded(dest: var string; data: openArray[char]) {.inline, raises: SerdeFailure.} =
+  # A valid decoded string can have the same bytes as the OOM marker.
+  let expected = dest.len + data.len
+  dest.add data
+  if dest.len != expected: reject(outOfRange, "cannot grow decoded string")
+
 func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var int) {.raises: SerdeFailure.} =
   # Batch ordinary runs and short escapes, flushing only for Unicode escapes
   # and full blocks. Validate UTF-8 before consuming the next escape.
   var buf = default(array[512, char])
   var used = 0
   template flush() =
-    if keep and used > 0: decoded.add buf.toOpenArray(0, used - 1)
+    if keep and used > 0: decoded.addDecoded buf.toOpenArray(0, used - 1)
     used = 0
   var high = false
   let input = d.input
@@ -185,7 +191,7 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
         i = d.pos
         remaining.countBytes(size(rune))
         flush()
-        if keep: decoded.add rune
+        if keep: decoded.addDecoded rune.toUTF8()
         start = i
         continue
       c = unescaped[ord(code)]
@@ -212,8 +218,9 @@ func escaped(d: var ViewReader; keep: bool; decoded: var string; remaining: var 
       # of slack when more escapes follow, never beyond the input slice.
       if keep and decoded.len == 0 and i > first:
         decoded = newStringOfCap(used + min(input.len - first, i - first + buf.len))
+        if decoded.isOom: reject(outOfRange, "cannot allocate decoded string")
       flush()
-      if keep and i > first: decoded.add input.toOpenArray(first, i - 1)
+      if keep and i > first: decoded.addDecoded input.toOpenArray(first, i - 1)
   remaining.countBytes(i - start)
   reject(invalidSyntax, "unterminated string")
 
@@ -230,7 +237,7 @@ func scanText(d: var ViewReader; keep: bool; decoded: var string): TextRun {.rai
   if c == '"':
     d.pos = stop + 1
     return TextRun(plain: true, first: first)
-  if keep and stop > first: decoded.add d.input.toOpenArray(first, stop - 1)
+  if keep and stop > first: decoded.addDecoded d.input.toOpenArray(first, stop - 1)
   d.pos = stop
   d.escaped(keep, decoded, remaining)
   result = TextRun(plain: false)
@@ -275,14 +282,16 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
       overflow = true
       keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
       if keepOverflow and keyLen > 0:
-        overflowToken.add keyBuf.toOpenArray(0, keyLen - 1)
+        overflowToken.addDecoded keyBuf.toOpenArray(0, keyLen - 1)
   template emitByte(b: char) =
     if not overflow and keyLen >= 0 and keyLen < keyBuf.len:
       keyBuf[keyLen] = b
       inc keyLen
     else:
       spill()
-      if keepOverflow: overflowToken.add b
+      if keepOverflow:
+        overflowToken.add b
+        if overflowToken.isOom: reject(outOfRange, "cannot grow decoded key")
   while d.pos >= 0 and d.pos < d.input.len:
     var c = d.input[d.pos]
     inc d.pos
@@ -302,7 +311,7 @@ func escapedKey(d: var ViewReader; keyBuf: var array[KeyStackSize, char]; keyLen
           appendUtf8(keyBuf, keyLen, rune)
         else:
           spill()
-          if keepOverflow: overflowToken.add rune
+          if keepOverflow: overflowToken.addDecoded rune.toUTF8()
         start = d.pos
         continue
       c = unescaped[ord(code)]
@@ -331,7 +340,7 @@ func finishEscapedPrefix(d: var ViewReader; first, stop: int; keyBuf: var array[
   else:
     overflow = true
     keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
-    if keepOverflow and prefixLen > 0: overflowToken.add d.input.toOpenArray(first, stop - 1)
+    if keepOverflow and prefixLen > 0: overflowToken.addDecoded d.input.toOpenArray(first, stop - 1)
   d.pos = stop
   d.escapedKey(keyBuf, keyLen, overflow, overflowToken, keepOverflow, names, canSkip, remaining)
 
@@ -358,7 +367,7 @@ func readTextSpan*(d: var ViewReader): TextSpan {.raises: SerdeFailure.} =
 func readString*(d: var ViewReader): string {.raises: SerdeFailure.} =
   result = ""
   let run = d.scanText(true, result)
-  if run.plain: result.add d.input.toOpenArray(run.first, d.pos - 2)
+  if run.plain: result.addDecoded d.input.toOpenArray(run.first, d.pos - 2)
 
 proc readTextView[D: Deserializer](d: var D): TextView {.raises: SerdeFailure.} =
   textView(d.readString())
@@ -514,7 +523,7 @@ func parseStringTokenInto*(input: openArray[char]; limits: DecodeLimits;
     else:
       overflow = true
       keepOverflow = not canSkip or maxNameLen(names) > keyBuf.len
-      if keepOverflow and prefixLen > 0: overflowToken.add input.toOpenArray(first, stop - 1)
+      if keepOverflow and prefixLen > 0: overflowToken.addDecoded input.toOpenArray(first, stop - 1)
     return
   d.finishEscapedPrefix(first, stop, keyBuf, keyLen, overflow, overflowToken, keepOverflow,
     names, canSkip, remaining)

@@ -101,24 +101,31 @@ proc checkReservation() =
   refused: discard writeJsonArray(output, 1, p, produce)
   if p.called or output.data.len != 0: panic "output started without a buffer"
 
-proc checkScratch(text: string; quoted: bool) =
-  let input = newStringStream(text)
-  var p = default(Pressure)
-  p.fill(16384)
-  p.fill(8192 + 512, 256)
-  try:
-    if quoted: discard readJson(input, string)
-    else: discard readJson(input, int)
-    panic "accepted truncated stream token"
-  except SerdeFailure as failure:
-    if diagnostic(failure).kind != outOfRange: panic "wrong scratch error"
-  try:
-    if input.getPosition() != 4096: panic "expected failure on first spill"
-  except: panic "failed to read stream position"
+template checkRead(data: string; T: untyped) {.untyped.} =
+  block:
+    let text = data
+    let input = newStringStream(text)
+    var p = default(Pressure)
+    # Leave room for one refill buffer but no second large allocation.
+    p.fill(16384)
+    p.fill(8192 + 512, 256)
+    try:
+      discard readJson(input, T)
+      panic "accepted truncated stream token"
+    except SerdeFailure as failure:
+      if diagnostic(failure).kind != outOfRange: panic "wrong read error"
+    try:
+      if input.getPosition() != min(text.len, 4096): panic "expected failure during first chunk"
+    except: panic "failed to read stream position"
+
+type Row {.serde.} = object
+  id: int
 
 checkBaseline()
 checkDrain()
 checkFloat()
-checkScratch(repeat("1", 5000), false)
-checkScratch("\"" & repeat("a", 5000) & "\"", true)
+checkRead(repeat("1", 5000), int)
+checkRead("\"" & repeat("a", 5000) & "\"", string)
+checkRead("\"" & repeat("a", 1024) & "\\nend\"", string)
+checkRead("{\"other\":" & repeat(" ", 4096) & "0,\"id\":1}", Row)
 checkReservation()

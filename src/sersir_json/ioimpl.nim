@@ -43,7 +43,9 @@ proc refill(d: var Reader) {.raises: SerdeFailure.} =
   let request = max(1, min(chunk, d.remaining))
   try:
     d.used = d.input.readDataStr(d.buf, 0 .. request - 1)
-  except: reject(ioFailure, "stream read failed")
+  except:
+    if d.buf.isOom: reject(outOfRange, "cannot refill stream buffer")
+    reject(ioFailure, "stream read failed")
   if d.used < 0 or d.used > request: reject(ioFailure, "invalid stream read length")
   if d.used > d.remaining: reject(outOfRange, "input byte limit exceeded")
   d.remaining -= d.used
@@ -93,6 +95,7 @@ proc bareToken(d: var Reader): Token {.raises: SerdeFailure.} =
       if done and not result.spilled: break
       if not result.spilled:
         d.scratch.setLen(0)
+        if d.scratch.isOom: reject(outOfRange, "cannot reset stream token")
         result = Token(spilled: true, plain: false)
       if i > first:
         d.scratch.add buf.toOpenArray(first, i - 1)
@@ -155,6 +158,7 @@ proc stringToken(d: var Reader): Token {.raises: SerdeFailure.} =
       if done and not result.spilled: break
       if not result.spilled:
         d.scratch.setLen(0)
+        if d.scratch.isOom: reject(outOfRange, "cannot reset stream token")
         result = Token(spilled: true, plain: result.plain)
       if i > first:
         d.scratch.add buf.toOpenArray(first, i - 1)
